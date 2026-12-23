@@ -4,6 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>envmgr — mise · uv 运行时与版本管理器</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -11,7 +12,9 @@
     <!-- 左侧导航栏 -->
     <aside class="sidebar">
       <div class="brand">
-        <div class="brand-logo">env</div>
+        <div class="brand-logo">
+          <img src="/favicon.svg" alt="envmgr" class="brand-logo-img" />
+        </div>
         <div class="brand-text">
           <div class="brand-title">envmgr</div>
           <div class="brand-pills">
@@ -503,7 +506,7 @@
           </div>
         </div>
         <div class="drawer-body" id="task-list-body">
-          <div class="empty-hint">暂无执行记录。执行安装、切版本、卸载等操作时，将在这里实时输出 mise 日志。</div>
+          <div class="empty-hint">暂无执行记录。执行安装、切版本、卸载等操作时，将在这里实时输出 mise / uv 日志。</div>
         </div>
       </section>
     </div>
@@ -557,6 +560,24 @@
           <button type="button" class="btn ghost" id="btn-prune-cancel-2">取消</button>
           <button type="button" class="btn danger-solid" id="btn-prune-execute" disabled>确认执行清理</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 通用自定义确认弹窗（替代原生 confirm） -->
+  <div class="modal-backdrop hidden" id="confirm-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
+    <div class="modal-dialog compact-modal">
+      <div class="modal-header">
+        <h3 class="modal-title" id="confirm-modal-title">确认操作</h3>
+        <button type="button" class="btn-icon" id="btn-confirm-modal-close" aria-label="关闭">×</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-lead" id="confirm-modal-message"></p>
+        <div class="modal-note" id="confirm-modal-detail"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn ghost" id="btn-confirm-cancel">取消</button>
+        <button type="button" class="btn danger-solid" id="btn-confirm-ok">确认</button>
       </div>
     </div>
   </div>

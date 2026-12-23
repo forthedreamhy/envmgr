@@ -66,6 +66,30 @@ body.theme-light {
   box-sizing: border-box;
 }
 
+/* Global sleek scrollbars matching dark/light theme */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 99px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--text-dim);
+}
+
 html, body {
   margin: 0;
   padding: 0;
@@ -125,19 +149,21 @@ code, .mono {
 }
 
 .brand-logo {
-  width: 36px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
   border-radius: 10px;
-  background: linear-gradient(135deg, var(--accent), var(--uv));
-  color: #fff;
-  font-weight: 800;
-  font-size: 13px;
-  letter-spacing: -0.4px;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 14px rgba(124, 92, 255, 0.35);
   flex-shrink: 0;
+  overflow: hidden;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.28);
+}
+
+.brand-logo-img {
+  width: 100%;
+  height: 100%;
+  display: block;
 }
 
 .brand-text {
@@ -1612,6 +1638,10 @@ body.theme-light .dropdown-popover {
 
 .modal-dialog.danger-mode {
   border-color: rgba(255, 92, 108, 0.55);
+}
+
+.modal-dialog.compact-modal {
+  max-width: 440px;
 }
 
 .modal-header {

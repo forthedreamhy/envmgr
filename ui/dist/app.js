@@ -1099,14 +1099,20 @@
       ['缓存目录 (uv cache dir)', info.cache_dir || '—', true],
       ['当前默认 Python 路径', info.default_python_path || '—', false]
     ];
-    grid.innerHTML = entries.map(([k, v, canOpen]) => `
+    grid.innerHTML = entries.map(([k, v, canOpen]) => {
+      const valid = v && v !== '—';
+      return `
       <div class="env-row">
         <div class="row-actions" style="justify-content:space-between">
           <div class="env-key">${esc(k)}</div>
-          ${canOpen && v && v !== '—' ? `<button class="btn ghost xs js-open-dir" data-dir="${esc(v)}">打开目录</button>` : ''}
+          <div class="row-actions">
+            ${valid ? `<button class="btn ghost xs js-copy-text" data-copy="${esc(v)}">复制</button>` : ''}
+            ${canOpen && valid ? `<button class="btn ghost xs js-open-dir" data-dir="${esc(v)}">打开目录</button>` : ''}
+          </div>
         </div>
         <div class="env-val selectable">${esc(v)}</div>
-      </div>`).join('');
+      </div>`;
+    }).join('');
   }
 
   function renderUVTools() {
@@ -1373,6 +1379,47 @@
       </table>`;
   }
 
+  async function copyText(text) {
+    const val = String(text || '').trim();
+    if (!val || val === '—') return;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(val);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = val;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
+      showToast('已复制到剪贴板', 'success');
+    } catch {
+      showToast('复制失败', 'error');
+    }
+  }
+
+  let confirmCallback = null;
+
+  function openConfirmModal({ title = '确认操作', message = '', detail = '', okText = '确认', onConfirm }) {
+    closeDropdown();
+    $('confirm-modal-title').textContent = title;
+    $('confirm-modal-message').textContent = message;
+    const detailEl = $('confirm-modal-detail');
+    detailEl.textContent = detail || '';
+    detailEl.classList.toggle('hidden', !detail);
+    $('btn-confirm-ok').textContent = okText;
+    confirmCallback = onConfirm || null;
+    $('confirm-modal-backdrop').classList.remove('hidden');
+  }
+
+  function closeConfirmModal() {
+    $('confirm-modal-backdrop').classList.add('hidden');
+    confirmCallback = null;
+  }
+
   function renderDoctorEnv() {
     const grid = $('doctor-env-grid');
     const doc = state.overview?.doctor;
@@ -1381,18 +1428,27 @@
       return;
     }
     const entries = [
-      ['mise 可执行文件', doc.binary_path || 'mise'],
-      ['全局配置文件', doc.global_config_path || '—'],
-      ['配置目录 (config)', doc.dirs?.config || '—'],
-      ['安装数据目录 (data)', doc.dirs?.data || '—'],
-      ['Shims 目录', doc.dirs?.shims || '—'],
-      ['缓存目录 (cache)', doc.dirs?.cache || '—']
+      ['mise 可执行文件', doc.binary_path || 'mise', false],
+      ['全局配置文件', doc.global_config_path || '—', false],
+      ['配置目录 (config)', doc.dirs?.config || '—', true],
+      ['安装数据目录 (data)', doc.dirs?.data || '—', true],
+      ['Shims 目录', doc.dirs?.shims || '—', true],
+      ['缓存目录 (cache)', doc.dirs?.cache || '—', true]
     ];
-    grid.innerHTML = entries.map(([k, v]) => `
+    grid.innerHTML = entries.map(([k, v, canOpen]) => {
+      const valid = v && v !== '—';
+      return `
       <div class="env-row">
-        <div class="env-key">${esc(k)}</div>
+        <div class="row-actions" style="justify-content:space-between">
+          <div class="env-key">${esc(k)}</div>
+          <div class="row-actions">
+            ${valid ? `<button class="btn ghost xs js-copy-text" data-copy="${esc(v)}">复制</button>` : ''}
+            ${canOpen && valid ? `<button class="btn ghost xs js-open-dir" data-dir="${esc(v)}">打开目录</button>` : ''}
+          </div>
+        </div>
         <div class="env-val selectable">${esc(v)}</div>
-      </div>`).join('');
+      </div>`;
+    }).join('');
   }
 
   function renderRecentFolders() {
@@ -1770,7 +1826,7 @@
 
     const body = $('task-list-body');
     if (tasks.length === 0) {
-      body.innerHTML = `<div class="empty-hint">暂无执行记录。执行安装、切版本、卸载等操作时，将在这里实时输出 mise 日志。</div>`;
+      body.innerHTML = `<div class="empty-hint">暂无执行记录。执行安装、切版本、卸载等操作时，将在这里实时输出 mise / uv 日志。</div>`;
       return;
     }
 
@@ -1788,6 +1844,13 @@
           <pre class="task-logs selectable">${esc((t.logs || []).join('\n'))}</pre>
         </div>`;
     }).join('');
+
+    // Auto-scroll running task log panes to the latest output line.
+    body.querySelectorAll('.task-logs').forEach((pre, idx) => {
+      if (tasks[idx]?.status === 'running') {
+        pre.scrollTop = pre.scrollHeight;
+      }
+    });
   }
 
   function openDrawer(forceOpen) {
@@ -1975,11 +2038,23 @@
     });
 
     document.addEventListener('keydown', (e) => {
+      if (!$('confirm-modal-backdrop').classList.contains('hidden')) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          closeConfirmModal();
+        }
+        return;
+      }
       if (!$('prune-modal-backdrop').classList.contains('hidden')) {
         if (e.key === 'Escape') {
           e.preventDefault();
           closePruneModal();
         }
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') {
+        e.preventDefault();
+        pickFolderAndOpen();
         return;
       }
       if (!state.dropdown.open) return;
@@ -1988,6 +2063,18 @@
       } else if (e.key === 'Escape') {
         closeDropdown();
       }
+    });
+
+    // Generic themed confirm modal controls
+    $('btn-confirm-modal-close').addEventListener('click', closeConfirmModal);
+    $('btn-confirm-cancel').addEventListener('click', closeConfirmModal);
+    $('btn-confirm-ok').addEventListener('click', () => {
+      const fn = confirmCallback;
+      closeConfirmModal();
+      if (fn) fn();
+    });
+    $('confirm-modal-backdrop').addEventListener('click', (e) => {
+      if (e.target === $('confirm-modal-backdrop')) closeConfirmModal();
     });
 
     window.addEventListener('resize', () => {
@@ -2514,14 +2601,25 @@
       if (uninstallOne) {
         const tool = uninstallOne.dataset.tool;
         const version = uninstallOne.dataset.ver;
-        if (!confirm(`确定要卸载 ${tool}@${version} 吗？`)) return;
-        startAction('/api/actions/uninstall', { tool, version }, `正在卸载 ${tool}@${version}`);
+        openConfirmModal({
+          title: '确认卸载版本',
+          message: `确定要卸载 ${tool}@${version} 吗？`,
+          detail: '将执行 mise uninstall 删除该已安装版本文件，但不会修改配置文件。',
+          okText: '确认卸载',
+          onConfirm: () => startAction('/api/actions/uninstall', { tool, version }, `正在卸载 ${tool}@${version}`)
+        });
         return;
       }
 
       if (e.target.id === 'btn-remote-load-more') {
         state.remoteLimit += 200;
         renderRemoteVersions();
+        return;
+      }
+
+      const copyBtn = e.target.closest('.js-copy-text');
+      if (copyBtn) {
+        copyText(copyBtn.dataset.copy);
         return;
       }
 
@@ -2557,8 +2655,14 @@
       const uvPyUninstall = e.target.closest('.js-uv-py-uninstall');
       if (uvPyUninstall) {
         const key = uvPyUninstall.dataset.key || uvPyUninstall.dataset.ver;
-        if (!confirm(`确定要卸载 uv 管理的 Python ${uvPyUninstall.dataset.ver} 吗？`)) return;
-        startAction('/api/uv/python/uninstall', { version: key }, `正在卸载 Python ${uvPyUninstall.dataset.ver}`);
+        const ver = uvPyUninstall.dataset.ver;
+        openConfirmModal({
+          title: '确认卸载 Python',
+          message: `确定要卸载 uv 管理的 Python ${ver} 吗？`,
+          detail: `目标解释器标识：${key}`,
+          okText: '确认卸载',
+          onConfirm: () => startAction('/api/uv/python/uninstall', { version: key }, `正在卸载 Python ${ver}`)
+        });
         return;
       }
 
@@ -2604,8 +2708,13 @@
       const uvToolUninstall = e.target.closest('.js-uv-tool-uninstall');
       if (uvToolUninstall) {
         const name = uvToolUninstall.dataset.name;
-        if (!confirm(`确定要卸载 uv 全局工具 ${name} 吗？`)) return;
-        startAction('/api/uv/tool/uninstall', { name }, `正在卸载 uv 工具：${name}`);
+        openConfirmModal({
+          title: '确认卸载 uv 工具',
+          message: `确定要卸载 uv 全局工具 ${name} 吗？`,
+          detail: '将执行 uv tool uninstall 移除该工具及其独立虚拟环境。',
+          okText: '确认卸载',
+          onConfirm: () => startAction('/api/uv/tool/uninstall', { name }, `正在卸载 uv 工具：${name}`)
+        });
       }
     });
   }

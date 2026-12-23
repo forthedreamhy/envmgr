@@ -55,4 +55,12 @@ func TestStoreRecentFoldersLifecycle(t *testing.T) {
 	if len(snap.FavoriteTools) != 1 || snap.FavoriteTools[0] != "node" {
 		t.Fatalf("expected 'go' removed from favorites, got %+v", snap.FavoriteTools)
 	}
+
+	// Legacy state migration copies state when target does not exist yet.
+	migratedPath := filepath.Join(t.TempDir(), "envmgr", "state.json")
+	migrateLegacyState(stateFile, migratedPath)
+	migrated := New(migratedPath).Snapshot()
+	if len(migrated.FavoriteTools) != 1 || migrated.FavoriteTools[0] != "node" {
+		t.Fatalf("expected migrated favorite tools, got %+v", migrated.FavoriteTools)
+	}
 }

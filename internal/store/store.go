@@ -36,12 +36,30 @@ type Store struct {
 }
 
 // NewDefault opens the default state store in os.UserConfigDir()/envmgr/state.json.
+// If the new state file does not yet exist, it migrates legacy mise-gui/state.json once.
 func NewDefault() *Store {
 	base, err := os.UserConfigDir()
 	if err != nil || base == "" {
 		base = "."
 	}
-	return New(filepath.Join(base, "envmgr", "state.json"))
+	target := filepath.Join(base, "envmgr", "state.json")
+	legacy := filepath.Join(base, "mise-gui", "state.json")
+	migrateLegacyState(legacy, target)
+	return New(target)
+}
+
+func migrateLegacyState(legacyPath, targetPath string) {
+	if _, err := os.Stat(targetPath); err == nil {
+		return
+	}
+	raw, err := os.ReadFile(legacyPath)
+	if err != nil {
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
+		return
+	}
+	_ = os.WriteFile(targetPath, raw, 0o644)
 }
 
 // New opens a state store at a specific file path.

@@ -1,4 +1,8 @@
-# envmgr
+<p align="center">
+  <img src="assets/icon.svg" width="84" height="84" alt="envmgr icon" />
+</p>
+
+<h1 align="center">envmgr</h1>
 
 <p align="center">
   <strong>A lightweight desktop GUI for <a href="https://mise.jdx.dev/">mise</a> and <a href="https://docs.astral.sh/uv/">uv</a>, built with Go &amp; Wails v2.</strong>
