@@ -1,0 +1,569 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>envmgr — mise · uv 运行时与版本管理器</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- 左侧导航栏 -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">env</div>
+        <div class="brand-text">
+          <div class="brand-title">envmgr</div>
+          <div class="brand-pills">
+            <span class="engine-pill" id="mise-version-pill">mise ...</span>
+            <span class="engine-pill uv" id="uv-version-pill">uv ...</span>
+          </div>
+        </div>
+      </div>
+
+      <nav class="nav-list" aria-label="主导航">
+        <div class="nav-group-title">MISE 运行时</div>
+        <button class="nav-item active" data-tab="overview">
+          <span class="nav-icon">◆</span>
+          <span class="nav-label">概览与全局默认</span>
+          <span class="nav-badge" id="badge-global">0</span>
+        </button>
+        <button class="nav-item" data-tab="folder">
+          <span class="nav-icon">▣</span>
+          <span class="nav-label">文件夹版本</span>
+          <span class="nav-badge accent" id="badge-folder">未选</span>
+        </button>
+        <button class="nav-item" data-tab="installed">
+          <span class="nav-icon">✓</span>
+          <span class="nav-label">已安装版本</span>
+          <span class="nav-badge" id="badge-installed">0</span>
+        </button>
+        <button class="nav-item" data-tab="available">
+          <span class="nav-icon">↓</span>
+          <span class="nav-label">可安装版本</span>
+          <span class="nav-badge" id="badge-registry">1100+</span>
+        </button>
+
+        <div class="nav-group-title uv-group">UV PYTHON</div>
+        <button class="nav-item uv-nav" data-tab="uv-python">
+          <span class="nav-icon">◈</span>
+          <span class="nav-label">Python 版本管理</span>
+          <span class="nav-badge uv" id="badge-uv-python">0</span>
+        </button>
+        <button class="nav-item uv-nav" data-tab="uv-tools">
+          <span class="nav-icon">⚙</span>
+          <span class="nav-label">uv 全局工具</span>
+          <span class="nav-badge uv" id="badge-uv-tools">0</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-section">
+        <div class="sidebar-section-header">
+          <span>快捷文件夹</span>
+          <button class="btn-icon" id="btn-sidebar-pick" title="选择文件夹">＋</button>
+        </div>
+        <div class="recent-folders" id="recent-folders-list">
+          <div class="empty-hint small">点击右上角 ＋ 选择项目目录</div>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <button class="btn ghost sm" id="btn-refresh-all" title="刷新全部数据">↻ 刷新</button>
+        <button class="btn ghost sm" id="btn-theme-toggle" title="切换深浅色主题">◐ 主题</button>
+      </div>
+    </aside>
+
+    <!-- 主内容区 -->
+    <div class="main-wrap">
+      <header class="topbar">
+        <div class="topbar-left">
+          <h1 class="page-title" id="page-title">概览与全局默认</h1>
+          <span class="page-desc" id="page-desc">查看 mise 环境信息与当前全局默认工具版本</span>
+        </div>
+        <div class="topbar-right">
+          <button class="btn secondary sm" id="btn-quick-pick-folder">选择文件夹</button>
+          <button class="btn ghost sm" id="btn-toggle-drawer">
+            <span class="dot idle" id="drawer-status-dot"></span>
+            任务日志 (<span id="drawer-task-count">0</span>)
+          </button>
+        </div>
+      </header>
+
+      <div class="alert error hidden" id="mise-error-banner"></div>
+
+      <main class="content">
+        <!-- 视图 1：概览与全局默认 -->
+        <section class="view active" id="view-overview">
+          <div class="kpi-grid">
+            <div class="kpi-card">
+              <div class="kpi-label">全局默认工具</div>
+              <div class="kpi-value" id="kpi-global-count">0</div>
+              <div class="kpi-sub">~/.config/mise/config.toml</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">已安装版本数</div>
+              <div class="kpi-value" id="kpi-installed-count">0</div>
+              <div class="kpi-sub" id="kpi-installed-tools-sub">0 个工具</div>
+            </div>
+            <div class="kpi-card">
+              <div class="kpi-label">可清理版本</div>
+              <div class="kpi-value" id="kpi-prunable-count">0</div>
+              <div class="kpi-sub">
+                <button class="link-btn" id="btn-overview-prune">一键清理 (mise prune)</button>
+              </div>
+            </div>
+            <div class="kpi-card clickable" id="kpi-folder-card">
+              <div class="kpi-label">当前关注文件夹</div>
+              <div class="kpi-value small-val" id="kpi-folder-name">未选择</div>
+              <div class="kpi-sub truncate" id="kpi-folder-path">点击选择或切换项目目录</div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">当前全局默认版本</h2>
+                <p class="card-subtitle">对所有未单独覆盖版本的目录生效，支持直接下拉一键切换</p>
+              </div>
+              <div class="inline-form wrap">
+                <div class="combo-wrap w-200">
+                  <input class="input sm combo-input" id="global-add-tool" autocomplete="off" spellcheck="false" placeholder="工具名 (如 node / go)" />
+                  <button type="button" class="combo-clear" data-clear-for="global-add-tool" tabindex="-1" title="清空" aria-label="清空工具名">×</button>
+                  <button type="button" class="combo-toggle" data-combo-for="global-add-tool" tabindex="-1" aria-label="展开工具列表"></button>
+                </div>
+                <div class="combo-wrap w-190">
+                  <input class="input sm combo-input" id="global-add-version" autocomplete="off" spellcheck="false" placeholder="版本 (如 latest / 22)" />
+                  <button type="button" class="combo-clear" data-clear-for="global-add-version" tabindex="-1" title="清空" aria-label="清空版本号">×</button>
+                  <button type="button" class="combo-toggle" data-combo-for="global-add-version" tabindex="-1" aria-label="展开版本列表"></button>
+                </div>
+                <button class="btn primary sm" id="btn-global-add">设为全局默认</button>
+              </div>
+            </div>
+            <div id="global-tools-container"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">mise 环境路径</h2>
+                <p class="card-subtitle">由 <code>mise doctor --json</code> 检测的本机配置与数据位置</p>
+              </div>
+            </div>
+            <div class="env-grid" id="doctor-env-grid"></div>
+          </div>
+        </section>
+
+        <!-- 视图 2：文件夹版本 -->
+        <section class="view" id="view-folder">
+          <div class="card folder-toolbar-card">
+            <div class="folder-picker-row">
+              <button class="btn primary" id="btn-folder-pick">选择文件夹...</button>
+              <input class="input flex-1 mono" id="folder-path-input" placeholder="输入或粘贴项目文件夹绝对路径，如 D:\Workspace\my-app" />
+              <button class="btn secondary" id="btn-folder-load">读取版本</button>
+              <button class="btn ghost" id="btn-folder-explorer" title="在文件资源管理器中打开">打开目录</button>
+            </div>
+            <div class="folder-options-row">
+              <div class="folder-meta" id="folder-meta-info">尚未选择文件夹</div>
+              <div class="target-file-picker">
+                <label>切版本写入文件：</label>
+                <div class="cselect w-220" id="folder-target-file-cselect" data-value="auto">
+                  <button type="button" class="cselect-trigger" aria-haspopup="listbox">
+                    <span class="cselect-label truncate">自动（已有配置或 mise.toml）</span>
+                    <span class="cselect-chevron"></span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="alert warn hidden" id="folder-untrusted-banner">
+            <div>
+              <strong>该目录的 mise 配置文件尚未受信任</strong>
+              <div class="alert-detail" id="folder-untrusted-detail"></div>
+            </div>
+            <button class="btn primary sm" id="btn-folder-trust">一键信任此目录 (mise trust)</button>
+          </div>
+
+          <div id="folder-empty-state" class="card empty-panel">
+            <div class="empty-title">选择一个项目文件夹查看并切换版本</div>
+            <p class="empty-desc">支持读取 <code>mise.toml</code>、<code>.mise.toml</code>、<code>.tool-versions</code> 以及继承自全局的版本，并可一键切换工具版本。</p>
+            <div class="empty-actions">
+              <button class="btn primary" id="btn-empty-pick">选择文件夹</button>
+              <button class="btn secondary" id="btn-open-cwd">打开当前工作目录</button>
+            </div>
+          </div>
+
+          <div id="folder-detail-wrap" class="hidden">
+            <div class="card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">目录生效版本与一键切换</h2>
+                  <p class="card-subtitle">绿色标签表示目录本地配置，灰色标签表示继承自全局默认；下拉或输入版本即可一键切换</p>
+                </div>
+                <div class="header-actions">
+                  <button class="btn secondary sm hidden" id="btn-folder-install-all">一键安装全部缺失版本</button>
+                  <button class="btn ghost sm" id="btn-folder-refresh">↻ 刷新目录</button>
+                </div>
+              </div>
+              <div id="folder-tools-container"></div>
+
+              <div class="divider"></div>
+              <div class="add-folder-tool">
+                <div class="add-folder-title">为当前文件夹新增或覆盖工具版本</div>
+                <div class="quick-chips" id="folder-quick-chips"></div>
+                <div class="inline-form wrap">
+                  <div class="combo-wrap w-200">
+                    <input class="input sm combo-input" id="folder-add-tool" autocomplete="off" spellcheck="false" placeholder="工具名 (如 node / go)" />
+                    <button type="button" class="combo-clear" data-clear-for="folder-add-tool" tabindex="-1" title="清空" aria-label="清空工具名">×</button>
+                    <button type="button" class="combo-toggle" data-combo-for="folder-add-tool" tabindex="-1" aria-label="展开工具列表"></button>
+                  </div>
+                  <div class="combo-wrap w-190">
+                    <input class="input sm combo-input" id="folder-add-version" autocomplete="off" spellcheck="false" placeholder="版本 (如 22 / latest)" />
+                    <button type="button" class="combo-clear" data-clear-for="folder-add-version" tabindex="-1" title="清空" aria-label="清空版本号">×</button>
+                    <button type="button" class="combo-toggle" data-combo-for="folder-add-version" tabindex="-1" aria-label="展开版本列表"></button>
+                  </div>
+                  <button class="btn primary sm" id="btn-folder-add-apply">一键写入并切换</button>
+                  <button class="btn ghost sm" id="btn-folder-browse-remote">去查可安装版本</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- 本目录 uv Python 联动卡片 -->
+            <div class="card uv-inline-card" id="folder-uv-card">
+              <div class="card-header">
+                <div>
+                  <div class="title-with-tag">
+                    <h2 class="card-title">uv Python（本目录）</h2>
+                    <span class="badge uv" id="folder-uv-status-badge">检测中</span>
+                  </div>
+                  <p class="card-subtitle" id="folder-uv-subtitle">查看并切换当前目录的 <code>.python-version</code> 与 <code>.venv</code> 虚拟环境</p>
+                </div>
+                <div class="inline-form wrap">
+                  <div class="combo-wrap w-190">
+                    <input class="input sm combo-input" id="folder-uv-version" autocomplete="off" spellcheck="false" placeholder="Python 版本 (如 3.12)" />
+                    <button type="button" class="combo-clear" data-clear-for="folder-uv-version" tabindex="-1" title="清空" aria-label="清空 Python 版本">×</button>
+                    <button type="button" class="combo-toggle" data-combo-for="folder-uv-version" tabindex="-1" aria-label="展开 uv Python 版本"></button>
+                  </div>
+                  <button class="btn uv-primary sm" id="btn-folder-uv-pin">切换目录 Python</button>
+                  <button class="btn secondary sm" id="btn-folder-uv-venv">创建 .venv</button>
+                  <button class="btn danger sm hidden" id="btn-folder-uv-unpin">移除 Pin</button>
+                </div>
+              </div>
+              <div class="uv-folder-meta" id="folder-uv-meta"></div>
+            </div>
+
+            <div class="two-col">
+              <div class="card">
+                <div class="card-header">
+                  <h3 class="card-title">生效配置文件链</h3>
+                </div>
+                <div id="folder-configs-list"></div>
+              </div>
+              <div class="card">
+                <div class="card-header">
+                  <h3 class="card-title" id="folder-config-preview-title">本目录配置文件预览</h3>
+                </div>
+                <pre class="code-preview" id="folder-config-preview">当前目录尚未创建本地 mise.toml，切换任意工具版本后将自动生成。</pre>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 视图 3：已安装版本 -->
+        <section class="view" id="view-installed">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">本机已安装版本</h2>
+                <p class="card-subtitle">一键将任意已安装版本设为全局默认、切换到当前文件夹或卸载</p>
+              </div>
+              <div class="inline-form">
+                <input class="input sm w-220" id="installed-search" placeholder="筛选工具或版本号..." />
+                <button class="btn secondary sm" id="btn-installed-prune">清理未使用 (<span id="installed-prunable-badge">0</span>)</button>
+              </div>
+            </div>
+            <div id="installed-tools-container"></div>
+          </div>
+        </section>
+
+        <!-- 视图 4：可安装版本 -->
+        <section class="view" id="view-available">
+          <div class="available-layout">
+            <div class="card tool-catalog-card">
+              <div class="catalog-head">
+                <h2 class="card-title">选择工具</h2>
+                <input class="input sm full" id="registry-search" placeholder="搜索 2400+ 工具（如 node / python / jq / aqua:...）" />
+                <div class="quick-chips compact" id="popular-tools-chips"></div>
+              </div>
+              <div class="catalog-list" id="registry-list">
+                <div class="empty-hint">加载工具目录中...</div>
+              </div>
+            </div>
+
+            <div class="card remote-versions-card">
+              <div class="card-header">
+                <div>
+                  <h2 class="card-title">可安装版本：<span id="remote-current-tool">node</span></h2>
+                  <p class="card-subtitle" id="remote-summary">由 <code>mise ls-remote --json</code> 获取，按最新版本倒序排列</p>
+                </div>
+                <div class="inline-form">
+                  <input class="input sm w-160" id="remote-version-filter" placeholder="过滤版本（如 22. / 3.13）" />
+                  <label class="checkbox-label">
+                    <input type="checkbox" id="remote-prerelease" />
+                    预发布版
+                  </label>
+                  <button class="btn ghost sm" id="btn-remote-refresh">↻ 刷新</button>
+                </div>
+              </div>
+              <div class="remote-target-hint" id="remote-folder-hint"></div>
+              <div id="remote-versions-container"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 视图 5：uv Python 版本管理 -->
+        <section class="view" id="view-uv-python">
+          <div class="alert error hidden" id="uv-error-banner"></div>
+
+          <div class="uv-hero">
+            <div class="uv-hero-main">
+              <div class="uv-hero-title-row">
+                <span class="uv-badge-logo">uv</span>
+                <div>
+                  <h2 class="uv-hero-title">Python 运行时与环境管理</h2>
+                  <div class="uv-hero-sub" id="uv-hero-version">检测 uv 中...</div>
+                </div>
+              </div>
+              <div class="uv-hero-metrics">
+                <div class="uv-metric">
+                  <span class="uv-metric-label">全局默认 Pin</span>
+                  <span class="uv-metric-val mono" id="uv-kpi-global-pin">未设置</span>
+                </div>
+                <div class="uv-metric">
+                  <span class="uv-metric-label">默认生效 Python</span>
+                  <span class="uv-metric-val mono" id="uv-kpi-default-py">—</span>
+                </div>
+                <div class="uv-metric">
+                  <span class="uv-metric-label">已安装解释器</span>
+                  <span class="uv-metric-val" id="uv-kpi-installed-count">0</span>
+                </div>
+                <div class="uv-metric">
+                  <span class="uv-metric-label">uv 缓存占用</span>
+                  <span class="uv-metric-val mono" id="uv-kpi-cache-size">—</span>
+                </div>
+              </div>
+            </div>
+            <div class="uv-hero-actions">
+              <button class="btn ghost sm" id="btn-uv-refresh">↻ 刷新</button>
+              <button class="btn secondary sm" id="btn-uv-cache-prune">清理悬空缓存</button>
+              <button class="btn danger sm" id="btn-uv-cache-clean">清空全部缓存</button>
+            </div>
+          </div>
+
+          <!-- 全局 & 目录 Python 快捷切换双栏 -->
+          <div class="two-col">
+            <div class="card uv-pin-card">
+              <div class="card-header compact">
+                <div>
+                  <h3 class="card-title">全局默认 Python</h3>
+                  <p class="card-subtitle">通过 <code>uv python pin --global</code> 管理全局默认版本</p>
+                </div>
+                <span class="badge uv" id="uv-global-pin-pill">未设置</span>
+              </div>
+              <div class="inline-form wrap">
+                <div class="combo-wrap w-200">
+                  <input class="input sm combo-input" id="uv-global-version" autocomplete="off" spellcheck="false" placeholder="Python 版本 (如 3.12)" />
+                  <button type="button" class="combo-clear" data-clear-for="uv-global-version" tabindex="-1" title="清空" aria-label="清空版本">×</button>
+                  <button type="button" class="combo-toggle" data-combo-for="uv-global-version" tabindex="-1" aria-label="展开已安装 Python"></button>
+                </div>
+                <button class="btn uv-primary sm" id="btn-uv-global-pin">切换全局</button>
+                <button class="btn danger sm hidden" id="btn-uv-global-unpin">清除 Pin</button>
+              </div>
+            </div>
+
+            <div class="card uv-pin-card">
+              <div class="card-header compact">
+                <div>
+                  <h3 class="card-title">当前关注文件夹 Python</h3>
+                  <p class="card-subtitle truncate" id="uv-folder-card-path">尚未选择项目文件夹</p>
+                </div>
+                <span class="badge green hidden" id="uv-folder-venv-pill">.venv 就绪</span>
+              </div>
+              <div class="inline-form wrap" id="uv-folder-controls">
+                <div class="combo-wrap w-200">
+                  <input class="input sm combo-input" id="uv-panel-folder-version" autocomplete="off" spellcheck="false" placeholder="Python 版本 (如 3.12)" />
+                  <button type="button" class="combo-clear" data-clear-for="uv-panel-folder-version" tabindex="-1" title="清空" aria-label="清空版本">×</button>
+                  <button type="button" class="combo-toggle" data-combo-for="uv-panel-folder-version" tabindex="-1" aria-label="展开已安装 Python"></button>
+                </div>
+                <button class="btn uv-primary sm" id="btn-uv-panel-folder-pin">写入 .python-version</button>
+                <button class="btn secondary sm" id="btn-uv-panel-folder-venv">创建 .venv</button>
+                <button class="btn ghost sm" id="btn-uv-pick-folder">选择文件夹</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- 分段视图：已安装 / 可安装 / 环境目录 -->
+          <div class="card">
+            <div class="uv-subtab-bar">
+              <div class="segmented" id="uv-subtabs">
+                <button type="button" class="seg-btn active" data-uv-subtab="installed">已安装 Python (<span id="uv-subtab-installed-cnt">0</span>)</button>
+                <button type="button" class="seg-btn" data-uv-subtab="available">可安装版本</button>
+                <button type="button" class="seg-btn" data-uv-subtab="env">环境与目录</button>
+              </div>
+              <div class="uv-catalog-filters hidden" id="uv-catalog-filters">
+                <div class="pill-group" id="uv-impl-pills">
+                  <button type="button" class="pill-btn active" data-impl="all">全部</button>
+                  <button type="button" class="pill-btn" data-impl="cpython">CPython</button>
+                  <button type="button" class="pill-btn" data-impl="pypy">PyPy</button>
+                  <button type="button" class="pill-btn" data-impl="graalpy">GraalPy</button>
+                </div>
+                <input class="input sm w-160" id="uv-python-search" placeholder="过滤版本 (如 3.13)" />
+                <label class="checkbox-label"><input type="checkbox" id="uv-opt-all-versions" /> 全部小版本</label>
+                <label class="checkbox-label"><input type="checkbox" id="uv-opt-prerelease" /> 预发布</label>
+                <label class="checkbox-label"><input type="checkbox" id="uv-opt-freethreaded" /> 自由线程</label>
+              </div>
+            </div>
+
+            <div class="uv-subview active" id="uv-subview-installed">
+              <div class="uv-python-grid" id="uv-installed-grid"></div>
+            </div>
+
+            <div class="uv-subview" id="uv-subview-available">
+              <div id="uv-available-container">
+                <div class="empty-hint">加载可安装 Python 版本中...</div>
+              </div>
+            </div>
+
+            <div class="uv-subview" id="uv-subview-env">
+              <div class="env-grid" id="uv-env-grid"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- 视图 6：uv 全局工具 -->
+        <section class="view" id="view-uv-tools">
+          <div class="card uv-tools-hero">
+            <div class="card-header">
+              <div>
+                <div class="title-with-tag">
+                  <h2 class="card-title">uv 全局 CLI 工具</h2>
+                  <span class="badge uv" id="uv-tools-count-badge">0 个已安装</span>
+                </div>
+                <p class="card-subtitle">以独立虚拟环境全局安装 Python CLI 工具（类似 pipx，由 <code>uv tool</code> 极速管理）</p>
+              </div>
+              <div class="header-actions">
+                <button class="btn secondary sm" id="btn-uv-tools-upgrade-all">全部升级</button>
+                <button class="btn ghost sm" id="btn-uv-tools-refresh">↻ 刷新</button>
+              </div>
+            </div>
+            <div class="inline-form wrap">
+              <div class="combo-wrap no-toggle w-220">
+                <input class="input sm combo-input" id="uv-tool-install-name" autocomplete="off" spellcheck="false" placeholder="PyPI 工具包名 (如 ruff / httpie)" />
+                <button type="button" class="combo-clear" data-clear-for="uv-tool-install-name" tabindex="-1" title="清空" aria-label="清空工具包名">×</button>
+              </div>
+              <div class="combo-wrap w-190">
+                <input class="input sm combo-input" id="uv-tool-install-python" autocomplete="off" spellcheck="false" placeholder="指定 Python (可选)" />
+                <button type="button" class="combo-clear" data-clear-for="uv-tool-install-python" tabindex="-1" title="清空" aria-label="清空 Python 版本">×</button>
+                <button type="button" class="combo-toggle" data-combo-for="uv-tool-install-python" tabindex="-1" aria-label="选择 Python 版本"></button>
+              </div>
+              <button class="btn uv-primary sm" id="btn-uv-tool-install">安装工具</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header compact">
+              <h3 class="card-title">已安装工具</h3>
+            </div>
+            <div class="uv-tools-grid" id="uv-tools-grid"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-header compact">
+              <div>
+                <h3 class="card-title">精选 Python CLI 工具</h3>
+                <p class="card-subtitle">点击即可通过 <code>uv tool install</code> 一键安装到独立隔离环境</p>
+              </div>
+            </div>
+            <div class="uv-starter-grid" id="uv-starter-grid"></div>
+          </div>
+        </section>
+      </main>
+
+      <!-- 底部实时任务日志抽屉 -->
+      <section class="task-drawer collapsed" id="task-drawer">
+        <div class="drawer-header" id="drawer-header-bar">
+          <div class="drawer-title-group">
+            <span class="dot idle" id="drawer-header-dot"></span>
+            <span class="drawer-title">任务执行日志</span>
+            <span class="drawer-subtitle" id="drawer-active-summary">空闲</span>
+          </div>
+          <div class="drawer-actions">
+            <button class="btn ghost xs" id="btn-clear-tasks">清空已完成</button>
+            <button class="btn ghost xs" id="btn-collapse-drawer">展开 / 收起</button>
+          </div>
+        </div>
+        <div class="drawer-body" id="task-list-body">
+          <div class="empty-hint">暂无执行记录。执行安装、切版本、卸载等操作时，将在这里实时输出 mise 日志。</div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- 自定义全局下拉浮层 -->
+  <div class="dropdown-popover hidden" id="dropdown-popover" role="listbox"></div>
+
+  <!-- 清理未使用版本两步确认弹窗 -->
+  <div class="modal-backdrop hidden" id="prune-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="prune-modal-title">
+    <div class="modal-dialog" id="prune-modal-dialog">
+      <div class="modal-header">
+        <div class="modal-title-row">
+          <h3 class="modal-title" id="prune-modal-title">确认清理未使用版本</h3>
+          <span class="badge muted" id="prune-modal-step-badge">第 1 步 / 共 2 步</span>
+        </div>
+        <button type="button" class="btn-icon" id="btn-prune-modal-close" aria-label="关闭">×</button>
+      </div>
+
+      <!-- 第 1 步：清理明细预览 -->
+      <div class="modal-body" id="prune-step-1">
+        <p class="modal-lead" id="prune-step1-summary"></p>
+        <div class="prune-preview-list" id="prune-preview-list"></div>
+        <div class="modal-note">
+          说明：<code>mise prune</code> 会删除所有未被全局配置或已跟踪项目引用的已安装版本，同时清理跟踪记录中已不存在的失效配置文件条目。
+        </div>
+      </div>
+
+      <!-- 第 2 步：红色高危警告 + 输入 clean all -->
+      <div class="modal-body hidden" id="prune-step-2">
+        <div class="danger-warning-box">
+          <div class="danger-warning-title">⚠ 高危警告：清理后文件将永久从磁盘删除，无法恢复！</div>
+          <div class="danger-warning-text" id="prune-step2-warning-detail"></div>
+        </div>
+        <div class="confirm-input-group">
+          <label for="prune-confirm-input">
+            如确定要执行清理，请在下方输入 <code class="danger-code">clean all</code>：
+          </label>
+          <input class="input full mono" id="prune-confirm-input" autocomplete="off" spellcheck="false" placeholder="请输入 clean all" />
+        </div>
+      </div>
+
+      <div class="modal-footer" id="prune-footer-step-1">
+        <button type="button" class="btn ghost" id="btn-prune-cancel-1">取消</button>
+        <button type="button" class="btn primary" id="btn-prune-next">我已了解，进入下一步</button>
+      </div>
+
+      <div class="modal-footer hidden" id="prune-footer-step-2">
+        <button type="button" class="btn ghost" id="btn-prune-back">返回上一步</button>
+        <div class="modal-footer-right">
+          <button type="button" class="btn ghost" id="btn-prune-cancel-2">取消</button>
+          <button type="button" class="btn danger-solid" id="btn-prune-execute" disabled>确认执行清理</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast 通知 -->
+  <div class="toast-stack" id="toast-stack"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

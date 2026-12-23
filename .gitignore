@@ -1,0 +1,22 @@
+# Compiled binaries
+*.exe
+*.dll
+*.so
+*.dylib
+/envmgr
+/mise-gui
+
+# Test & coverage outputs
+*.test
+*.out
+coverage.*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Keep embedded frontend assets tracked
+!ui/dist/
+!ui/dist/**
