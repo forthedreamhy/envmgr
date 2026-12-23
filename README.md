@@ -1,49 +1,107 @@
 # envmgr
 
-使用 Go + Wails v2（Windows 原生 WebView2，无需 CGO）构建的 [mise](https://mise.jdx.dev/) 与 [uv](https://docs.astral.sh/uv/) 桌面环境与版本管理器。
+<p align="center">
+  <strong>A lightweight desktop GUI for <a href="https://mise.jdx.dev/">mise</a> and <a href="https://docs.astral.sh/uv/">uv</a>, built with Go &amp; Wails v2.</strong>
+</p>
 
-## 主要功能
+<p align="center">
+  <a href="#中文">中文</a> · <a href="#english">English</a>
+</p>
 
-### mise 运行时管理
-- **概览与全局默认版本**：查看本机 `mise` 版本、配置与数据目录、所有当前全局默认版本，支持一键切换、添加（带工具收藏置顶与清空按钮）或移除全局配置。
+---
+
+## 中文
+
+`envmgr` 是一款使用 **Go + Wails v2（Windows 原生 WebView2，无需 CGO）** 构建的桌面环境与版本管理工具，统一集成 [mise](https://mise.jdx.dev/) 与 [uv](https://docs.astral.sh/uv/)，开箱即用、单文件部署。
+
+### 主要功能
+
+#### mise 运行时管理
+- **概览与全局默认版本**：查看本机 `mise` 版本、配置/数据/Shims 目录及所有全局默认工具版本，支持一键切换、添加（支持工具收藏置顶与输入框一键清空）或移除全局配置。
 - **文件夹版本与一键切版本**：
-  - 调用系统原生「选择文件夹」对话框或手动输入路径，自动持久化最近打开与置顶的项目目录。
+  - 调用系统原生「选择文件夹」对话框或手动输入路径，自动记忆最近打开与置顶的项目目录。
   - 清晰区分「目录配置」与「继承全局」版本，自动检测未信任目录并提供一键 `mise trust`。
-  - 支持一键切换目录版本（可选写入 `mise.toml`、`mise.local.toml` 或 `.tool-versions`）、一键安装目录缺失版本与配置文件内容预览。
-- **已安装版本管理**：按工具分组展示已安装版本与状态标签（全局默认 / 当前目录生效 / 可清理），支持一键设为全局、应用到当前目录、卸载与带两步安全确认（需输入 `clean all`）的 `mise prune` 清理。
-- **可安装版本浏览**：检索 `mise registry` 全部官方工具（支持收藏置顶与自定义 backend 如 `aqua:` / `github:`），按最新倒序展示远程版本与发布日期，一键安装、设为全局或应用到当前目录。
+  - 支持一键切换目录版本（可选自动匹配、`mise.toml`、`mise.local.toml` 或 `.tool-versions`）、一键安装目录缺失版本，并支持本目录配置文件内容实时预览。
+- **已安装版本管理**：按工具分组展示全部已安装版本与状态标签（全局默认 / 当前目录生效 / 可清理），支持一键设为全局、应用到当前目录、卸载，以及带两步高危确认（需输入 `clean all`）的 `mise prune` 清理。
+- **可安装版本浏览**：检索 `mise registry` 官方工具目录（支持点击星标收藏置顶，以及 `aqua:` / `github:` 等自定义 backend），倒序展示远程可安装版本与发布日期，支持一键安装、设为全局或直接应用到当前目录。
 
-### uv Python 生态集成
-- **Python 版本管理**：卡片化展示本机已安装 Python 解释器，支持全局 `uv python pin --global` 与目录 `.python-version` 一键切换、创建项目 `.venv` 虚拟环境，并按 `CPython` / `PyPy` / `GraalPy` 与版本条件筛选安装远程 Python。
-- **uv 全局工具**：查看、安装、单个/全部升级与卸载 `uv tool` 隔离环境的 Python CLI 工具，内置精选常用工具快捷安装。
-- **缓存管理**：实时查看 `uv` 缓存占用，支持悬空缓存清理（`uv cache prune`）与带两步确认的清空全部缓存（`uv cache clean`）。
+#### uv Python 生态集成
+- **Python 版本管理**：卡片化展示本机已安装 Python 解释器，支持全局默认（`uv python pin --global`）与项目目录 `.python-version` 一键切换、创建 `.venv` 虚拟环境，并支持按 `CPython` / `PyPy` / `GraalPy`、预发布版与自由线程等条件筛选安装远程 Python。
+- **uv 全局工具**：查看、安装、单个/全部升级与卸载 `uv tool` 隔离环境中的全局 Python CLI 工具，并附带常用工具快捷安装。
+- **缓存管理**：实时查看 `uv` 缓存占用，支持清理悬空缓存（`uv cache prune`）与带两步 `clean all` 确认的清空全部缓存（`uv cache clean`）。
 
-### 通用体验
-- **实时任务日志抽屉**：所有耗时命令后台异步运行并实时流式输出日志，完成后自动刷新页面状态。
-- **深浅色主题**：支持深色与浅色主题一键切换并本地记忆。
+#### 桌面体验
+- **文件夹双向联动**：在「文件夹版本」页同时查看并切换该目录的 `mise` 工具与 `uv Python`（`.python-version` / `.venv`）。
+- **实时任务日志抽屉**：所有安装、切换、卸载等操作在后台异步执行并实时流式输出命令日志，完成后自动刷新界面状态。
+- **深浅色主题**：内置深色/浅色主题切换并自动本地持久化记忆。
 
-## 编译与运行
+### 环境要求
 
-### 1. 直接运行桌面窗口
+- Go 1.24+（Windows 下无需 CGO / gcc）
+- 已安装 [mise](https://mise.jdx.dev/) 和/或 [uv](https://docs.astral.sh/uv/)
+- Windows 10/11（系统自带 Microsoft Edge WebView2 Runtime）
+
+### 编译与运行
 
 ```powershell
+# 1. 直接运行桌面窗口
 go run -tags desktop,production .
-```
 
-### 2. 编译为独立无控制台窗口 `.exe`
-
-```powershell
+# 2. 编译为独立无控制台窗口的可执行文件
 go build -tags desktop,production -ldflags "-s -w -H windowsgui" -o envmgr.exe .
-```
 
-### 3. 可选：本地 Web 模式启动
-
-```powershell
+# 3. 可选：以本地 Web 模式启动
 .\envmgr.exe --web :8787
+
+# 4. 运行单元测试
+go test ./...
 ```
 
-## 运行测试
+---
+
+## English
+
+`envmgr` is a lightweight desktop GUI for managing [mise](https://mise.jdx.dev/) runtimes and the [uv](https://docs.astral.sh/uv/) Python ecosystem. Built with **Go + Wails v2** (native WebView2 on Windows, **zero CGO required**), it compiles into a single standalone executable with embedded frontend assets.
+
+### Features
+
+#### mise Runtime Management
+- **Overview & Global Defaults**: Inspect local `mise` version, environment directories (`config` / `data` / `shims` / `cache`), and all global default tool versions. Switch, add (with pinnable favorite tools and quick-clear inputs), or remove global defaults in one click.
+- **Folder / Project Version Switching**:
+  - Pick any project directory via the native OS folder dialog or paste a path, with persistent recent & pinned folder history.
+  - Clearly distinguishes local project overrides from inherited global versions, automatically detects untrusted configs with one-click `mise trust`, and previews local `mise.toml` / `.tool-versions` contents.
+  - One-click version switching into `auto`, `mise.toml`, `mise.local.toml`, or `.tool-versions`, plus one-click installation of all missing tools in the folder.
+- **Installed Versions**: Grouped view of all installed tool versions with status badges (Global / Active in Folder / Prunable), one-click set global, apply to current folder, uninstall, and `mise prune` protected by a two-step confirmation dialog (requiring `clean all`).
+- **Available Versions & Registry Browser**: Search the full `mise registry` catalog (with star-to-favorite sorting and custom backend specifiers like `aqua:` / `github:`), browse newest-first remote releases with release dates, and install, set global, or apply directly to the active folder.
+
+#### uv Python Ecosystem
+- **Python Version Management**: Card grid of installed uv Python interpreters, one-click global (`uv python pin --global`) and folder (`.python-version`) version switching, `.venv` creation, and a filterable catalog of downloadable `CPython`, `PyPy`, and `GraalPy` builds (including `--all-versions`, prereleases, and free-threaded variants).
+- **uv Global Tools**: Install, upgrade (single or `--all`), and uninstall isolated Python CLI tools via `uv tool`, with curated starter tools ready for one-click installation.
+- **Cache Management**: View `uv` cache usage, prune dangling entries (`uv cache prune`), or wipe the entire cache (`uv cache clean`) guarded by the same two-step `clean all` confirmation.
+
+#### Desktop Experience
+- **Unified Project Folder View**: Selecting a folder loads and manages both `mise` tools and `uv` Python (`.python-version` / `.venv`) side by side.
+- **Live Task Log Drawer**: All mutating commands run asynchronously in the background with real-time log streaming and automatic UI refresh upon completion.
+- **Dark & Light Themes**: Built-in dark/light theme switcher persisted locally.
+
+### Prerequisites
+
+- Go 1.24+ (no CGO / C compiler needed on Windows)
+- [mise](https://mise.jdx.dev/) and/or [uv](https://docs.astral.sh/uv/) installed locally
+- Windows 10/11 with Microsoft Edge WebView2 Runtime
+
+### Build & Run
 
 ```powershell
+# 1. Run desktop window directly
+go run -tags desktop,production .
+
+# 2. Build standalone GUI executable (no console window)
+go build -tags desktop,production -ldflags "-s -w -H windowsgui" -o envmgr.exe .
+
+# 3. Optional: launch in local web server mode
+.\envmgr.exe --web :8787
+
+# 4. Run unit tests
 go test ./...
 ```
