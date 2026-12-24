@@ -18,15 +18,15 @@ type ToolSource struct {
 
 // ToolVersion represents a single tool version entry returned by `mise ls --json`.
 type ToolVersion struct {
-	Tool             string      `json:"tool"`
-	Version          string      `json:"version"`
-	RequestedVersion string      `json:"requested_version"`
-	InstallPath      string      `json:"install_path"`
-	Source           *ToolSource `json:"source,omitempty"`
-	Installed        bool        `json:"installed"`
-	Active           bool        `json:"active"`
-	IsGlobal         bool        `json:"is_global"`
-	IsPrunable       bool        `json:"is_prunable"`
+	Tool             string        `json:"tool"`
+	Version          string        `json:"version"`
+	RequestedVersion string        `json:"requested_version"`
+	InstallPath      string        `json:"install_path"`
+	Source           *ToolSource   `json:"source,omitempty"`
+	Installed        bool          `json:"installed"`
+	Active           bool          `json:"active"`
+	IsGlobal         bool          `json:"is_global"`
+	IsPrunable       bool          `json:"is_prunable"`
 	Outdated         *OutdatedInfo `json:"outdated,omitempty"`
 }
 

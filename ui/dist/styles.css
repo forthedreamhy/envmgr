@@ -628,7 +628,7 @@ code, .mono {
   text-decoration: underline;
 }
 
-.input, .select {
+.input {
   background: var(--bg-input);
   border: 1px solid var(--border);
   color: var(--text);
@@ -640,7 +640,7 @@ code, .mono {
   transition: border-color 0.14s, box-shadow 0.14s;
 }
 
-.input:focus, .select:focus {
+.input:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 2px var(--accent-soft);
 }
@@ -649,7 +649,7 @@ code, .mono {
   color: var(--text-dim);
 }
 
-.input.sm, .select.sm {
+.input.sm {
   padding: 5px 9px;
   font-size: 12.5px;
   height: 31px;
@@ -660,11 +660,8 @@ code, .mono {
 }
 
 .flex-1 { flex: 1; min-width: 0; }
-.w-130 { width: 130px; }
 .w-160 { width: 160px; }
-.w-176 { width: 176px; }
 .w-190 { width: 190px; }
-.w-196 { width: 196px; }
 .w-200 { width: 200px; }
 .w-220 { width: 220px; }
 
