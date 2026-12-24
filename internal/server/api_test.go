@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -36,23 +38,46 @@ func TestAPIRoutesValidationAndState(t *testing.T) {
 		t.Fatalf("expected 400 for invalid tool name, got %d", rec.Code)
 	}
 
-	// GET /api/folder with real temp dir
-	tmpDir := t.TempDir()
+	// GET /api/folder with non-existent dir does not require local mise binary
+	missingDir := filepath.Join(t.TempDir(), "does-not-exist")
 	rec = httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/api/folder?dir="+tmpDir, nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/folder?dir="+url.QueryEscape(missingDir), nil)
 	srv.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200 from /api/folder, got %d: %s", rec.Code, rec.Body.String())
+		t.Fatalf("expected 200 for non-existent folder, got %d: %s", rec.Code, rec.Body.String())
 	}
-	var resp struct {
+	var missingResp struct {
 		Folder mise.FolderStatus `json:"folder"`
 	}
-	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
-		t.Fatalf("decode folder response failed: %v", err)
+	if err := json.Unmarshal(rec.Body.Bytes(), &missingResp); err != nil {
+		t.Fatalf("decode missing folder response failed: %v", err)
 	}
-	if !resp.Folder.Exists {
-		t.Fatalf("expected temp folder to exist")
+	if missingResp.Folder.Exists {
+		t.Fatalf("expected non-existent folder to have exists=false")
 	}
+
+	// GET /api/folder with real temp dir when mise is available
+	t.Run("real_folder_with_mise", func(t *testing.T) {
+		if _, err := exec.LookPath("mise"); err != nil {
+			t.Skip("mise not installed in test environment")
+		}
+		tmpDir := t.TempDir()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/folder?dir="+url.QueryEscape(tmpDir), nil)
+		srv.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("expected 200 from /api/folder, got %d: %s", rec.Code, rec.Body.String())
+		}
+		var resp struct {
+			Folder mise.FolderStatus `json:"folder"`
+		}
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode folder response failed: %v", err)
+		}
+		if !resp.Folder.Exists {
+			t.Fatalf("expected temp folder to exist")
+		}
+	})
 
 	// POST /api/actions/prune requires exact "clean all" confirmation
 	rec = httptest.NewRecorder()
