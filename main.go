@@ -70,7 +70,7 @@ func main() {
 	apiHandler := server.New(client, uvClient, st, tm, nil, app.pickDirectory)
 
 	err := wails.Run(&options.App{
-		Title:     "envmgr — mise · uv 运行时与版本管理器",
+		Title:     "EnvMgr — mise · uv 运行时与版本管理器",
 		Width:     1280,
 		Height:    820,
 		MinWidth:  960,

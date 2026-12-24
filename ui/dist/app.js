@@ -7,48 +7,32 @@
   ];
 
   const TARGET_FILE_OPTIONS = [
-    { value: 'auto', label: '自动（已有配置或 mise.toml）', desc: '优先写入当前目录已有配置', tag: '推荐', tagTone: 'blue' },
-    { value: 'mise.toml', label: 'mise.toml', desc: '项目标准配置文件', mono: true },
-    { value: 'mise.local.toml', label: 'mise.local.toml', desc: '本地覆盖，通常不提交 Git', mono: true, tag: '本地', tagTone: 'purple' },
-    { value: '.tool-versions', label: '.tool-versions', desc: 'asdf 兼容格式', mono: true }
+    { value: 'auto', label: '自动 (mise.toml)', desc: '优先写入已有配置', tag: '推荐', tagTone: 'blue' },
+    { value: 'mise.toml', label: 'mise.toml', desc: '项目配置', mono: true },
+    { value: 'mise.local.toml', label: 'mise.local.toml', desc: '本地覆盖', mono: true, tag: '本地', tagTone: 'purple' },
+    { value: '.tool-versions', label: '.tool-versions', desc: 'asdf 兼容', mono: true }
   ];
 
   const TAB_META = {
-    overview: {
-      title: '概览与全局默认',
-      desc: '查看 mise 环境信息与当前全局默认工具版本，支持一键切换'
-    },
-    folder: {
-      title: '文件夹版本',
-      desc: '选择项目文件夹同时管理 mise 工具与 uv Python (.python-version / .venv)'
-    },
-    installed: {
-      title: '已安装版本',
-      desc: '管理本机所有已安装 mise 工具版本，一键设为全局、应用到当前目录或卸载'
-    },
-    available: {
-      title: '可安装版本',
-      desc: '浏览 mise Registry 全部工具及远程可安装版本'
-    },
-    'uv-python': {
-      title: 'uv Python 版本管理',
-      desc: '管理 uv 本机与可安装 Python 解释器、全局/目录版本固定及缓存'
-    },
-    'uv-tools': {
-      title: 'uv 全局工具',
-      desc: '通过 uv tool 在隔离环境中极速安装、升级和卸载全局 Python CLI 工具'
-    }
+    overview: { title: '全局概览' },
+    folder: { title: '文件夹版本' },
+    installed: { title: '已安装版本' },
+    available: { title: '可安装版本' },
+    'uv-overview': { title: 'UV 全局概览' },
+    'uv-installed': { title: 'UV 已安装版本' },
+    'uv-available': { title: 'UV 可安装版本' },
+    'uv-tools': { title: 'UV 全局工具' }
   };
 
   const UV_STARTER_TOOLS = [
-    { name: 'ruff', desc: 'Rust 编写的极速 Python Linter 与代码格式化工具' },
-    { name: 'httpie', desc: '现代直观的命令行 HTTP 客户端（http / https）' },
-    { name: 'pytest', desc: 'Python 生态最流行的单元测试与插件框架' },
-    { name: 'mypy', desc: 'Python 静态类型检查器' },
-    { name: 'pre-commit', desc: '多语言 Git 提交前自动检查钩子管理器' },
-    { name: 'ipython', desc: '增强型交互式 Python REPL 终端' },
-    { name: 'black', desc: '开箱即用的 Python 统一代码格式化工具' },
-    { name: 'yt-dlp', desc: '功能强大的命令行音视频下载工具' }
+    { name: 'ruff', desc: '极速 Linter 与格式化' },
+    { name: 'httpie', desc: '命令行 HTTP 客户端' },
+    { name: 'pytest', desc: 'Python 单元测试框架' },
+    { name: 'mypy', desc: '静态类型检查器' },
+    { name: 'pre-commit', desc: 'Git 提交钩子管理' },
+    { name: 'ipython', desc: '交互式 Python 终端' },
+    { name: 'black', desc: '代码格式化工具' },
+    { name: 'yt-dlp', desc: '命令行音视频下载' }
   ];
 
   const state = {
@@ -59,7 +43,6 @@
     uvPythonsLoaded: false,
     uvPythonsLoading: false,
     uvFolder: null,
-    uvSubtab: 'installed',
     uvImplFilter: 'all',
     appState: { last_folder: '', recent_folders: [], favorite_tools: [] },
     canPick: true,
@@ -484,16 +467,13 @@
   function openComboById(inputId) {
     const inputEl = $(inputId);
     if (!inputEl) return;
-    if (inputId === 'global-add-tool' || inputId === 'folder-add-tool') {
+    if (inputId === 'folder-add-tool') {
       openToolCombo(inputEl);
-    } else if (inputId === 'global-add-version') {
-      openVersionCombo(inputEl, 'global-add-tool');
     } else if (inputId === 'folder-add-version') {
       openVersionCombo(inputEl, 'folder-add-tool');
     } else if (
       inputId === 'folder-uv-version' ||
       inputId === 'uv-global-version' ||
-      inputId === 'uv-panel-folder-version' ||
       inputId === 'uv-tool-install-python'
     ) {
       openUVPythonCombo(inputEl);
@@ -557,8 +537,7 @@
         label: '查看 uv 全部可安装 Python',
         run: () => {
           closeDropdown();
-          switchTab('uv-python');
-          switchUVSubtab('available');
+          switchTab('uv-available');
         }
       }
     });
@@ -686,7 +665,6 @@
     });
     const meta = TAB_META[tab] || TAB_META.overview;
     $('page-title').textContent = meta.title;
-    $('page-desc').textContent = meta.desc;
 
     if (tab === 'available') {
       if (state.registryItems.length === 0) {
@@ -696,11 +674,15 @@
         loadRemoteVersions(state.selectedTool);
       }
       renderRemoteFolderHint();
-    } else if (tab === 'uv-python') {
+    } else if (tab === 'uv-overview' || tab === 'uv-installed') {
       if (!state.uvOverview) {
         loadUVOverview();
       }
-      if (state.uvSubtab === 'available' && !state.uvPythonsLoaded && !state.uvPythonsLoading) {
+    } else if (tab === 'uv-available') {
+      if (!state.uvOverview) {
+        loadUVOverview();
+      }
+      if (!state.uvPythonsLoaded && !state.uvPythonsLoading) {
         loadUVPythons();
       }
     } else if (tab === 'uv-tools') {
@@ -708,20 +690,6 @@
         loadUVOverview();
       }
       renderUVTools();
-    }
-  }
-
-  function switchUVSubtab(sub) {
-    state.uvSubtab = sub;
-    document.querySelectorAll('#uv-subtabs .seg-btn').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.uvSubtab === sub);
-    });
-    document.querySelectorAll('.uv-subview').forEach((v) => {
-      v.classList.toggle('active', v.id === `uv-subview-${sub}`);
-    });
-    $('uv-catalog-filters').classList.toggle('hidden', sub !== 'available');
-    if (sub === 'available' && !state.uvPythonsLoaded && !state.uvPythonsLoading) {
-      loadUVPythons();
     }
   }
 
@@ -819,9 +787,7 @@
       if (res.folder.exists) {
         await loadUVFolder(res.folder.dir);
       }
-      if (state.tab !== 'uv-python') {
-        switchTab('folder');
-      }
+      switchTab('folder');
       showToast(`已切换到目录：${baseName(res.folder.dir)}`, 'success');
     } catch (err) {
       showToast(err.message, 'error');
@@ -885,7 +851,10 @@
   function formatUVVersionShort(raw) {
     if (!raw) return '未检测到';
     const parts = raw.trim().split(/\s+/);
-    return parts.length >= 2 ? `${parts[0]} ${parts[1]}` : parts[0];
+    if (parts.length >= 2 && parts[0].toLowerCase() === 'uv') {
+      return parts[1];
+    }
+    return parts[0];
   }
 
   function renderUVOverview() {
@@ -896,11 +865,11 @@
     const errBanner = $('uv-error-banner');
 
     if (!info.available) {
-      pill.textContent = 'uv 未安装';
+      pill.textContent = '未安装';
       pill.classList.add('offline');
       errBanner.classList.remove('hidden');
       errBanner.textContent = info.error || '未检测到可用的 uv 命令';
-      $('uv-hero-version').textContent = '未检测到 uv';
+      $('uv-kpi-version-sub').textContent = '未检测到 uv';
       return;
     }
 
@@ -910,14 +879,14 @@
 
     const installed = ov.installed_pythons || [];
     const tools = ov.tools || [];
+    $('badge-uv-global').textContent = info.global_pin || info.default_python_version || '—';
     $('badge-uv-python').textContent = String(installed.length);
     $('badge-uv-tools').textContent = String(tools.length);
-    $('uv-subtab-installed-cnt').textContent = String(installed.length);
 
-    $('uv-hero-version').textContent = info.version || 'uv';
+    $('uv-kpi-version-sub').textContent = info.version ? `uv ${formatUVVersionShort(info.version)}` : 'uv';
     $('uv-kpi-global-pin').textContent = info.global_pin || '未设置';
     $('uv-kpi-default-py').textContent = info.default_python_version || '—';
-    $('uv-kpi-installed-count').textContent = `${installed.length} 个`;
+    $('uv-kpi-installed-count').textContent = String(installed.length);
     $('uv-kpi-cache-size').textContent = info.cache_size || '—';
 
     $('uv-global-pin-pill').textContent = info.global_pin ? `Pin: ${info.global_pin}` : '未设置';
@@ -942,51 +911,51 @@
       metaEl.innerHTML = '';
       unpinBtn.classList.add('hidden');
     } else {
-      const pinText = f.pinned_version ? `.python-version: ${f.pinned_version}` : '未固定版本（使用默认）';
-      badge.textContent = f.pinned_version ? `已固定 ${f.pinned_version}` : (f.resolved_version ? `生效 ${f.resolved_version}` : '未配置');
+      const pinBadge = f.pinned_version
+        ? `<span class="badge uv">.python-version: ${esc(f.pinned_version)}</span>`
+        : `<span class="badge muted">未固定版本</span>`;
+      badge.textContent = f.pinned_version ? `Python ${f.pinned_version}` : (f.resolved_version ? `Python ${f.resolved_version}` : '未配置');
       unpinBtn.classList.toggle('hidden', !f.pinned_version);
       if (f.pinned_version && !$('folder-uv-version').value) {
         setComboValue($('folder-uv-version'), f.pinned_version);
       }
 
       const items = [
-        `<span class="uv-folder-meta-item"><strong>版本固定：</strong><code>${esc(pinText)}</code></span>`,
-        `<span class="uv-folder-meta-item"><strong>实际生效：</strong><code>${esc(f.resolved_version || '未找到')}</code></span>`,
+        pinBadge,
         f.has_venv
-          ? `<span class="badge green">.venv 已存在</span>`
+          ? `<span class="badge green">.venv 就绪</span>`
           : `<span class="badge muted">无 .venv</span>`,
         f.has_pyproject ? `<span class="badge cyan">pyproject.toml</span>` : ''
       ];
       if (f.resolved_path) {
-        items.push(`<span class="uv-folder-meta-item truncate" title="${esc(f.resolved_path)}"><strong>解释器：</strong><code class="selectable">${esc(f.resolved_path)}</code></span>`);
+        items.push(`<span class="uv-folder-meta-item truncate" title="${esc(f.resolved_path)}"><code class="selectable truncate">${esc(f.resolved_path)}</code></span>`);
       }
       metaEl.innerHTML = items.filter(Boolean).join('');
-    }
-
-    // 2. Inside uv Python tab's right quick card
-    if (hasDir) {
-      const dir = state.currentFolder.dir;
-      const pinNote = f?.pinned_version ? ` · Pin: ${f.pinned_version}` : (f?.resolved_version ? ` · 生效: ${f.resolved_version}` : '');
-      $('uv-folder-card-path').textContent = `${baseName(dir)} (${dir})${pinNote}`;
-      $('uv-folder-venv-pill').classList.toggle('hidden', !f?.has_venv);
-      $('btn-uv-panel-folder-pin').disabled = false;
-      $('btn-uv-panel-folder-venv').disabled = false;
-    } else {
-      $('uv-folder-card-path').textContent = '尚未选择项目文件夹（点击右侧按钮选择）';
-      $('uv-folder-venv-pill').classList.add('hidden');
-      $('btn-uv-panel-folder-pin').disabled = true;
-      $('btn-uv-panel-folder-venv').disabled = true;
     }
   }
 
   function renderUVInstalledGrid() {
     const grid = $('uv-installed-grid');
-    const items = state.uvOverview?.installed_pythons || [];
+    const all = state.uvOverview?.installed_pythons || [];
+    const q = ($('uv-installed-search')?.value || '').trim().toLowerCase();
+    const items = all.filter((py) =>
+      !q ||
+      (py.version || '').toLowerCase().includes(q) ||
+      (py.key || '').toLowerCase().includes(q) ||
+      (py.path || '').toLowerCase().includes(q)
+    );
     const folderPin = state.uvFolder?.pinned_version || '';
     const hasFolder = Boolean(state.currentFolder?.exists);
 
     if (items.length === 0) {
-      grid.innerHTML = `<div class="empty-hint">尚未通过 uv 安装 Python 解释器。切换到上方「可安装版本」即可一键安装。</div>`;
+      grid.innerHTML = all.length === 0
+        ? `<div class="empty-hint">
+            <div>暂无已安装 Python</div>
+            <div class="empty-hint-actions">
+              <button type="button" class="btn uv-primary sm js-switch-tab" data-tab="uv-available">前往可安装版本</button>
+            </div>
+          </div>`
+        : `<div class="empty-hint">无匹配版本</div>`;
       return;
     }
 
@@ -1123,7 +1092,7 @@
 
     const grid = $('uv-tools-grid');
     if (tools.length === 0) {
-      grid.innerHTML = `<div class="empty-hint">尚未通过 uv 安装任何全局 CLI 工具，可在上方输入包名或从下方精选工具一键安装。</div>`;
+      grid.innerHTML = `<div class="empty-hint">暂无已安装工具</div>`;
     } else {
       grid.innerHTML = tools.map((t) => {
         const bins = (t.executables || []).map((b) => `<span class="badge muted mono">${esc(b)}</span>`).join('');
@@ -1180,8 +1149,8 @@
     state.remoteLimit = 120;
     state.remoteLoading = true;
     $('remote-current-tool').textContent = t;
-    $('remote-summary').textContent = `正在从 mise 获取 ${t} 的可安装版本...`;
-    $('remote-versions-container').innerHTML = `<div class="empty-hint">正在查询远程版本，请稍候...</div>`;
+    $('remote-summary').textContent = '加载中...';
+    $('remote-versions-container').innerHTML = `<div class="empty-hint">正在查询远程版本...</div>`;
     highlightSelectedTool();
 
     try {
@@ -1194,7 +1163,7 @@
       }
       const res = await api(`/api/remote?${qs.toString()}`);
       state.remoteVersions = res.versions || [];
-      $('remote-summary').textContent = `共发现 ${res.total} 个可安装版本（按最新倒序）`;
+      $('remote-summary').textContent = `共 ${res.total} 个版本`;
       renderRemoteVersions();
     } catch (err) {
       state.remoteVersions = [];
@@ -1280,15 +1249,18 @@
     if (!ov) return;
 
     const errBanner = $('mise-error-banner');
+    const misePill = $('mise-version-pill');
     if (!ov.mise_available) {
       errBanner.classList.remove('hidden');
       errBanner.textContent = `未检测到可用的 mise 命令：${ov.mise_error || '请确认 mise 已安装并加入 PATH'}`;
-      $('mise-version-pill').textContent = '未检测到 mise';
+      misePill.textContent = '未检测到';
+      misePill.classList.add('offline');
       return;
     }
     errBanner.classList.add('hidden');
+    misePill.classList.remove('offline');
     const verShort = (ov.doctor?.version || '').split(' ')[0] || 'ready';
-    $('mise-version-pill').textContent = `mise ${verShort}`;
+    misePill.textContent = verShort;
 
     $('badge-global').textContent = String(ov.global_tools.length);
     $('badge-installed').textContent = String(ov.installed_tools.length);
@@ -1315,7 +1287,7 @@
       $('badge-folder').textContent = name;
     } else {
       $('kpi-folder-name').textContent = '未选择';
-      $('kpi-folder-path').textContent = '点击选择或切换项目目录';
+      $('kpi-folder-path').textContent = '点击选择';
       $('badge-folder').textContent = '未选';
     }
   }
@@ -1328,7 +1300,11 @@
     if (globals.length === 0) {
       container.innerHTML = `
         <div class="empty-hint">
-          当前尚未配置全局默认版本。可在上方输入工具名和版本号，或前往「可安装版本」一键设为全局默认。
+          <div>暂无全局默认版本</div>
+          <div class="empty-hint-actions">
+            <button type="button" class="btn secondary sm js-switch-tab" data-tab="installed">已安装版本</button>
+            <button type="button" class="btn primary sm js-switch-tab" data-tab="available">可安装版本</button>
+          </div>
         </div>`;
       return;
     }
@@ -1351,7 +1327,7 @@
           <td>
             <div class="switch-inline">
               ${renderVersionCSelect('global', item.tool, item.version, item.requested_version, installedMap)}
-              <button class="btn secondary sm js-global-switch" data-tool="${esc(item.tool)}">一键切换</button>
+              <button class="btn secondary sm js-global-switch" data-tool="${esc(item.tool)}">切换</button>
             </div>
           </td>
           <td>
@@ -1369,9 +1345,9 @@
         <thead>
           <tr>
             <th>工具</th>
-            <th>当前全局默认</th>
+            <th>当前版本</th>
             <th>状态</th>
-            <th>一键切换全局版本</th>
+            <th>切换版本</th>
             <th>操作</th>
           </tr>
         </thead>
@@ -1457,7 +1433,7 @@
     const activeDir = (state.currentFolder?.dir || '').toLowerCase();
 
     if (folders.length === 0) {
-      listEl.innerHTML = `<div class="empty-hint small">点击右上角 ＋ 选择项目目录</div>`;
+      listEl.innerHTML = `<div class="empty-hint small">暂无快捷文件夹</div>`;
       return;
     }
 
@@ -1487,7 +1463,7 @@
       untrustedBanner.classList.add('hidden');
       emptyState.classList.remove('hidden');
       detailWrap.classList.add('hidden');
-      $('folder-meta-info').textContent = f ? `目录不存在：${f.dir}` : '尚未选择文件夹';
+      $('folder-meta-info').textContent = f ? `目录不存在：${f.dir}` : '未选择文件夹';
       return;
     }
 
@@ -1495,11 +1471,11 @@
     detailWrap.classList.remove('hidden');
 
     const localCfgCount = (f.configs || []).filter((c) => !c.is_global).length;
-    $('folder-meta-info').textContent = `当前目录：${f.dir} · ${f.tools.length} 个生效工具 · ${localCfgCount} 个非全局配置`;
+    $('folder-meta-info').textContent = `${f.tools.length} 个工具 · ${localCfgCount} 个本地配置`;
 
     if (f.untrusted) {
       untrustedBanner.classList.remove('hidden');
-      $('folder-untrusted-detail').textContent = f.untrusted_message || '点击右侧按钮信任该目录后即可读取和切换版本';
+      $('folder-untrusted-detail').textContent = f.untrusted_message || '信任后可读取和切换该目录版本';
     } else {
       untrustedBanner.classList.add('hidden');
     }
@@ -1508,7 +1484,7 @@
     const installAllBtn = $('btn-folder-install-all');
     if (missingCount > 0 && !f.untrusted) {
       installAllBtn.classList.remove('hidden');
-      installAllBtn.textContent = `一键安装全部缺失版本 (${missingCount})`;
+      installAllBtn.textContent = `安装缺失版本 (${missingCount})`;
     } else {
       installAllBtn.classList.add('hidden');
     }
@@ -1517,9 +1493,9 @@
     const installedMap = getInstalledVersionsMap();
 
     if (f.untrusted) {
-      toolsContainer.innerHTML = `<div class="empty-hint">请先点击上方「一键信任此目录」按钮，信任后将立即显示生效版本。</div>`;
+      toolsContainer.innerHTML = `<div class="empty-hint">请先信任该目录</div>`;
     } else if (!f.tools || f.tools.length === 0) {
-      toolsContainer.innerHTML = `<div class="empty-hint">该目录当前没有任何生效的 mise 工具版本（本地和全局均未配置）。请在下方添加工具版本即可一键创建 <code>mise.toml</code>。</div>`;
+      toolsContainer.innerHTML = `<div class="empty-hint">暂无生效工具，可在下方添加</div>`;
     } else {
       const rows = f.tools.map((item) => {
         const sourceBadge = item.is_global
@@ -1546,7 +1522,7 @@
             <td>
               <div class="switch-inline">
                 ${renderVersionCSelect('folder', item.tool, item.version, item.requested_version, installedMap)}
-                <button class="btn primary sm js-folder-switch" data-tool="${esc(item.tool)}">一键切换</button>
+                <button class="btn primary sm js-folder-switch" data-tool="${esc(item.tool)}">切换</button>
               </div>
             </td>
             <td>
@@ -1564,9 +1540,9 @@
           <thead>
             <tr>
               <th>工具</th>
-              <th>当前生效版本</th>
-              <th>来源与状态</th>
-              <th>一键切版本</th>
+              <th>生效版本</th>
+              <th>状态</th>
+              <th>切换版本</th>
               <th>操作</th>
             </tr>
           </thead>
@@ -1577,7 +1553,7 @@
     // Config chain list
     const cfgListEl = $('folder-configs-list');
     if (!f.configs || f.configs.length === 0) {
-      cfgListEl.innerHTML = `<div class="empty-hint small">当前目录链路中未加载任何配置文件</div>`;
+      cfgListEl.innerHTML = `<div class="empty-hint small">暂无配置文件</div>`;
     } else {
       cfgListEl.innerHTML = f.configs.map((c) => {
         const tag = c.is_global
@@ -1585,22 +1561,36 @@
           : c.in_folder
             ? `<span class="badge green">本目录</span>`
             : `<span class="badge purple">上级目录</span>`;
-        const toolsText = c.tools && c.tools.length ? `工具：${c.tools.join(', ')}` : '无工具项';
+        const toolsText = c.tools && c.tools.length ? c.tools.join(', ') : '无工具项';
         return `
           <div class="config-item">
-            <div class="row-actions">${tag}<span class="ver-req">${esc(toolsText)}</span></div>
+            <div class="config-item-head">
+              <div class="config-item-left">
+                ${tag}
+                <span class="config-name">${esc(baseName(c.path))}</span>
+              </div>
+              <span class="config-tools">${esc(toolsText)}</span>
+            </div>
             <div class="config-path selectable">${esc(c.path)}</div>
           </div>`;
       }).join('');
     }
 
-    // Local config preview
+    // Local config preview & collapsible summary
+    const cfgTotal = (f.configs || []).length;
+    const summaryMeta = $('folder-configs-summary-meta');
+    const previewEl = $('folder-config-preview');
     if (f.local_config_path) {
-      $('folder-config-preview-title').textContent = `本目录配置：${baseName(f.local_config_path)}`;
-      $('folder-config-preview').textContent = f.local_config_content || '(空文件)';
+      const cfgName = baseName(f.local_config_path);
+      $('folder-config-preview-title').textContent = `本地配置：${cfgName}`;
+      previewEl.textContent = f.local_config_content || '(空文件)';
+      previewEl.classList.remove('is-empty');
+      if (summaryMeta) summaryMeta.textContent = `${cfgTotal} 个生效配置 · ${cfgName}`;
     } else {
-      $('folder-config-preview-title').textContent = '本目录配置文件预览';
-      $('folder-config-preview').textContent = '当前目录尚未创建本地 mise.toml，切换任意工具版本后将自动生成。';
+      $('folder-config-preview-title').textContent = '本地配置预览';
+      previewEl.textContent = '暂无本地配置文件';
+      previewEl.classList.add('is-empty');
+      if (summaryMeta) summaryMeta.textContent = `${cfgTotal} 个生效配置 · 无本地配置`;
     }
   }
 
@@ -1618,7 +1608,7 @@
     );
 
     if (filtered.length === 0) {
-      container.innerHTML = `<div class="empty-hint">${all.length === 0 ? '本机尚未通过 mise 安装任何工具版本。前往「可安装版本」开始安装吧！' : '没有匹配的已安装版本'}</div>`;
+      container.innerHTML = `<div class="empty-hint">${all.length === 0 ? '暂无已安装版本' : '无匹配版本'}</div>`;
       return;
     }
 
@@ -1745,9 +1735,9 @@
   function renderRemoteFolderHint() {
     const hint = $('remote-folder-hint');
     if (state.currentFolder?.exists) {
-      hint.innerHTML = `当前关注文件夹：<code class="selectable">${esc(state.currentFolder.dir)}</code>（可直接点击「应用到当前目录」一键安装并切换）`;
+      hint.innerHTML = `当前目录：<code class="selectable">${esc(state.currentFolder.dir)}</code>`;
     } else {
-      hint.textContent = '提示：先在「文件夹版本」中选择项目目录后，可直接在此页一键安装并应用到该目录。';
+      hint.textContent = '';
     }
   }
 
@@ -1778,7 +1768,7 @@
             <div class="row-actions">
               <button class="btn ghost xs js-install-one" data-tool="${esc(state.selectedTool)}" data-ver="${esc(item.version)}">${item.installed ? '重装' : '安装'}</button>
               <button class="btn secondary xs js-set-global" data-tool="${esc(state.selectedTool)}" data-ver="${esc(item.version)}">设为全局</button>
-              <button class="btn primary xs js-set-folder" data-tool="${esc(state.selectedTool)}" data-ver="${esc(item.version)}" ${!hasFolder ? 'disabled title="请先选择文件夹"' : ''}>应用到当前目录</button>
+              <button class="btn primary xs js-set-folder" data-tool="${esc(state.selectedTool)}" data-ver="${esc(item.version)}" ${!hasFolder ? 'disabled title="请先选择文件夹"' : ''}>应用到目录</button>
             </div>
           </td>
         </tr>`;
@@ -1792,10 +1782,10 @@
       <table class="data-table">
         <thead>
           <tr>
-            <th>版本号</th>
+            <th>版本</th>
             <th>发布日期</th>
-            <th>本机状态</th>
-            <th>一键操作</th>
+            <th>状态</th>
+            <th>操作</th>
           </tr>
         </thead>
         <tbody>${rows}</tbody>
@@ -1826,7 +1816,7 @@
 
     const body = $('task-list-body');
     if (tasks.length === 0) {
-      body.innerHTML = `<div class="empty-hint">暂无执行记录。执行安装、切版本、卸载等操作时，将在这里实时输出 mise / uv 日志。</div>`;
+      body.innerHTML = `<div class="empty-hint">暂无任务记录</div>`;
       return;
     }
 
@@ -2000,14 +1990,11 @@
       startAction('/api/actions/install', { dir: state.currentFolder.dir }, '正在安装目录缺失版本...');
     });
 
-    // Custom comboboxes for Global & Folder add forms (mise + uv)
-    bindCombobox('global-add-tool', (el) => openToolCombo(el));
-    bindCombobox('global-add-version', (el) => openVersionCombo(el, 'global-add-tool'));
+    // Custom comboboxes for Folder & uv forms (mise + uv)
     bindCombobox('folder-add-tool', (el) => openToolCombo(el));
     bindCombobox('folder-add-version', (el) => openVersionCombo(el, 'folder-add-tool'));
     bindCombobox('folder-uv-version', (el) => openUVPythonCombo(el));
     bindCombobox('uv-global-version', (el) => openUVPythonCombo(el));
-    bindCombobox('uv-panel-folder-version', (el) => openUVPythonCombo(el));
     bindCombobox('uv-tool-install-python', (el) => openUVPythonCombo(el));
     $('uv-tool-install-name').addEventListener('input', (e) => syncComboHasValue(e.target));
 
@@ -2082,20 +2069,6 @@
     });
     document.querySelector('.content')?.addEventListener('scroll', () => {
       if (state.dropdown.open) closeDropdown();
-    });
-
-    // Global add form submit
-    $('btn-global-add').addEventListener('click', () => {
-      closeDropdown();
-      const tool = $('global-add-tool').value.trim();
-      const version = $('global-add-version').value.trim() || 'latest';
-      if (!tool) {
-        showToast('请输入工具名', 'error');
-        return;
-      }
-      startAction('/api/actions/use', { scope: 'global', tool, version }, `正在设置全局默认 ${tool}@${version}`);
-      setComboValue($('global-add-tool'), '');
-      setComboValue($('global-add-version'), '');
     });
 
     // Folder add form submit
@@ -2236,12 +2209,19 @@
     $('btn-uv-cache-prune').addEventListener('click', () => {
       startAction('/api/uv/cache/prune', {}, '正在清理 uv 悬空缓存...');
     });
-    $('btn-uv-refresh').addEventListener('click', async () => {
+    const refreshUVAll = async () => {
       await loadUVOverview();
       if (state.uvPythonsLoaded) await loadUVPythons();
       if (state.currentFolder?.exists) await loadUVFolder(state.currentFolder.dir);
       showToast('已刷新 uv 状态', 'success');
+    };
+    $('btn-uv-refresh').addEventListener('click', refreshUVAll);
+    $('btn-uv-installed-refresh').addEventListener('click', refreshUVAll);
+    $('btn-uv-available-refresh').addEventListener('click', async () => {
+      await loadUVPythons();
+      showToast('已刷新可安装 Python 列表', 'success');
     });
+    $('uv-installed-search').addEventListener('input', renderUVInstalledGrid);
     $('btn-uv-tools-refresh').addEventListener('click', async () => {
       await loadUVOverview();
       showToast('已刷新 uv 工具列表', 'success');
@@ -2249,12 +2229,8 @@
     $('btn-uv-tools-upgrade-all').addEventListener('click', () => {
       startAction('/api/uv/tool/upgrade', { all: true }, '正在升级全部 uv 全局工具...');
     });
-    $('btn-uv-pick-folder').addEventListener('click', pickFolderAndOpen);
 
-    // uv subtabs & catalog filters
-    document.querySelectorAll('#uv-subtabs .seg-btn').forEach((btn) => {
-      btn.addEventListener('click', () => switchUVSubtab(btn.dataset.uvSubtab));
-    });
+    // uv catalog filters
     document.querySelectorAll('#uv-impl-pills .pill-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
         state.uvImplFilter = btn.dataset.impl;
@@ -2282,37 +2258,33 @@
       startAction('/api/uv/python/pin', { scope: 'global', remove: true }, '正在移除 uv 全局 Python Pin');
     });
 
-    // uv folder pin & venv controls (shared by 文件夹版本 card & uv Python card)
-    const runFolderUVPin = (inputId) => {
+    // uv folder pin & venv controls (in 文件夹版本 view)
+    $('btn-folder-uv-pin').addEventListener('click', () => {
       closeDropdown();
       if (!state.currentFolder?.exists) {
         showToast('请先选择项目文件夹', 'error');
         return;
       }
-      const ver = $(inputId).value.trim();
+      const ver = $('folder-uv-version').value.trim();
       if (!ver) {
         showToast('请输入或选择 Python 版本', 'error');
         return;
       }
       startAction('/api/uv/python/pin', { scope: 'folder', dir: state.currentFolder.dir, version: ver }, `正在写入目录 .python-version (${ver})`);
-    };
-    const runFolderUVVenv = (inputId) => {
+    });
+    $('btn-folder-uv-venv').addEventListener('click', () => {
       closeDropdown();
       if (!state.currentFolder?.exists) {
         showToast('请先选择项目文件夹', 'error');
         return;
       }
-      const ver = $(inputId).value.trim();
+      const ver = $('folder-uv-version').value.trim();
       startAction('/api/uv/venv', { dir: state.currentFolder.dir, version: ver }, '正在使用 uv 创建 .venv 虚拟环境...');
-    };
-    $('btn-folder-uv-pin').addEventListener('click', () => runFolderUVPin('folder-uv-version'));
-    $('btn-folder-uv-venv').addEventListener('click', () => runFolderUVVenv('folder-uv-version'));
+    });
     $('btn-folder-uv-unpin').addEventListener('click', () => {
       if (!state.currentFolder?.exists) return;
       startAction('/api/uv/python/pin', { scope: 'folder', dir: state.currentFolder.dir, remove: true }, '正在移除目录 .python-version');
     });
-    $('btn-uv-panel-folder-pin').addEventListener('click', () => runFolderUVPin('uv-panel-folder-version'));
-    $('btn-uv-panel-folder-venv').addEventListener('click', () => runFolderUVVenv('uv-panel-folder-version'));
 
     // uv tool install bar
     $('btn-uv-tool-install').addEventListener('click', () => {
@@ -2503,6 +2475,12 @@
       const pickTool = e.target.closest('.js-pick-tool');
       if (pickTool) {
         loadRemoteVersions(pickTool.dataset.tool);
+        return;
+      }
+
+      const switchTabBtn = e.target.closest('.js-switch-tab');
+      if (switchTabBtn && switchTabBtn.dataset.tab) {
+        switchTab(switchTabBtn.dataset.tab);
         return;
       }
 
