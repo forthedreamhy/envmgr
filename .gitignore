@@ -6,6 +6,9 @@
 /envmgr
 /mise-gui
 
+# Local runtime config
+/envmgr-config.json
+
 # Test & coverage outputs
 *.test
 *.out

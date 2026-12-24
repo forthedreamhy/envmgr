@@ -47,6 +47,7 @@
     appState: { last_folder: '', recent_folders: [], favorite_tools: [] },
     canPick: true,
     workingDir: '',
+    configFile: '',
     currentFolder: null,
     selectedTool: 'node',
     remoteVersions: [],
@@ -111,7 +112,7 @@
   }
 
   async function api(path, options = {}) {
-    const opts = { ...options };
+    const opts = { cache: 'no-store', ...options };
     if (opts.body && typeof opts.body !== 'string') {
       opts.body = JSON.stringify(opts.body);
       opts.headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
@@ -726,8 +727,10 @@
       state.appState = res.state || { last_folder: '', recent_folders: [], favorite_tools: [] };
       state.canPick = Boolean(res.can_pick);
       state.workingDir = res.working_dir || '';
+      state.configFile = res.config_file || '';
       renderRecentFolders();
       renderFavoriteChips();
+      renderDoctorEnv();
       if (state.appState.last_folder) {
         await loadFolder(state.appState.last_folder, false);
       } else {
@@ -1399,30 +1402,43 @@
   function renderDoctorEnv() {
     const grid = $('doctor-env-grid');
     const doc = state.overview?.doctor;
-    if (!doc) {
+    const entries = [];
+    if (state.configFile) {
+      const configDir = state.configFile.replace(/[\\/][^\\/]+$/, '');
+      entries.push({
+        label: 'EnvMgr 配置文件',
+        value: state.configFile,
+        openDir: configDir,
+        canOpen: Boolean(configDir)
+      });
+    }
+    if (doc) {
+      entries.push(
+        { label: 'mise 可执行文件', value: doc.binary_path || 'mise', canOpen: false },
+        { label: '全局配置文件', value: doc.global_config_path || '—', canOpen: false },
+        { label: '配置目录 (config)', value: doc.dirs?.config || '—', canOpen: true },
+        { label: '安装数据目录 (data)', value: doc.dirs?.data || '—', canOpen: true },
+        { label: 'Shims 目录', value: doc.dirs?.shims || '—', canOpen: true },
+        { label: '缓存目录 (cache)', value: doc.dirs?.cache || '—', canOpen: true }
+      );
+    }
+    if (entries.length === 0) {
       grid.innerHTML = '';
       return;
     }
-    const entries = [
-      ['mise 可执行文件', doc.binary_path || 'mise', false],
-      ['全局配置文件', doc.global_config_path || '—', false],
-      ['配置目录 (config)', doc.dirs?.config || '—', true],
-      ['安装数据目录 (data)', doc.dirs?.data || '—', true],
-      ['Shims 目录', doc.dirs?.shims || '—', true],
-      ['缓存目录 (cache)', doc.dirs?.cache || '—', true]
-    ];
-    grid.innerHTML = entries.map(([k, v, canOpen]) => {
-      const valid = v && v !== '—';
+    grid.innerHTML = entries.map(({ label, value, openDir, canOpen }) => {
+      const valid = value && value !== '—';
+      const dirTarget = openDir || value;
       return `
       <div class="env-row">
         <div class="row-actions" style="justify-content:space-between">
-          <div class="env-key">${esc(k)}</div>
+          <div class="env-key">${esc(label)}</div>
           <div class="row-actions">
-            ${valid ? `<button class="btn ghost xs js-copy-text" data-copy="${esc(v)}">复制</button>` : ''}
-            ${canOpen && valid ? `<button class="btn ghost xs js-open-dir" data-dir="${esc(v)}">打开目录</button>` : ''}
+            ${valid ? `<button class="btn ghost xs js-copy-text" data-copy="${esc(value)}">复制</button>` : ''}
+            ${canOpen && dirTarget && dirTarget !== '—' ? `<button class="btn ghost xs js-open-dir" data-dir="${esc(dirTarget)}">打开目录</button>` : ''}
           </div>
         </div>
-        <div class="env-val selectable">${esc(v)}</div>
+        <div class="env-val selectable">${esc(value)}</div>
       </div>`;
     }).join('');
   }
@@ -1934,8 +1950,39 @@
     $('btn-refresh-all').addEventListener('click', async () => {
       await Promise.all([loadOverview(), loadUVOverview()]);
       if (state.currentFolder?.dir) await loadFolder(state.currentFolder.dir, false);
+      if (state.tab === 'available' && state.selectedTool) await loadRemoteVersions(state.selectedTool);
       if (state.uvPythonsLoaded) await loadUVPythons();
       showToast('已刷新全部状态', 'success');
+    });
+
+    const runIconRefresh = async (btn, fn) => {
+      if (!btn || btn.disabled) return;
+      btn.disabled = true;
+      btn.classList.add('is-spinning');
+      try {
+        await fn();
+      } finally {
+        btn.disabled = false;
+        btn.classList.remove('is-spinning');
+      }
+    };
+
+    $('btn-sidebar-mise-refresh').addEventListener('click', (e) => {
+      runIconRefresh(e.currentTarget, async () => {
+        await loadOverview();
+        if (state.currentFolder?.dir) await loadFolder(state.currentFolder.dir, false);
+        if (state.tab === 'available' && state.selectedTool) await loadRemoteVersions(state.selectedTool);
+        showToast('已刷新 mise 状态', 'success');
+      });
+    });
+
+    $('btn-sidebar-uv-refresh').addEventListener('click', (e) => {
+      runIconRefresh(e.currentTarget, async () => {
+        await loadUVOverview();
+        if (state.uvPythonsLoaded) await loadUVPythons();
+        if (state.currentFolder?.exists) await loadUVFolder(state.currentFolder.dir);
+        showToast('已刷新 uv 状态', 'success');
+      });
     });
 
     // Folder pickers
@@ -1963,8 +2010,23 @@
       if (e.key === 'Enter') loadFolder($('folder-path-input').value, true);
     });
 
-    $('btn-folder-refresh').addEventListener('click', () => {
-      if (state.currentFolder?.dir) loadFolder(state.currentFolder.dir, false);
+    $('btn-folder-refresh').addEventListener('click', async (e) => {
+      if (!state.currentFolder?.dir) return;
+      const btn = e.currentTarget;
+      if (btn.disabled) return;
+      btn.disabled = true;
+      const prevText = btn.textContent;
+      btn.textContent = '↻ 刷新中...';
+      try {
+        await Promise.all([
+          loadOverview(),
+          loadFolder(state.currentFolder.dir, false)
+        ]);
+        showToast('已刷新当前目录状态', 'success');
+      } finally {
+        btn.disabled = false;
+        btn.textContent = prevText;
+      }
     });
 
     $('btn-folder-explorer').addEventListener('click', async () => {

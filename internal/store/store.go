@@ -11,7 +11,10 @@ import (
 	"time"
 )
 
-const maxRecentFolders = 20
+const (
+	maxRecentFolders = 20
+	ConfigFileName   = "envmgr-config.json"
+)
 
 // FolderEntry represents a remembered project directory.
 type FolderEntry struct {
@@ -28,44 +31,54 @@ type State struct {
 	FavoriteTools []string      `json:"favorite_tools"`
 }
 
-// Store persists UI state to a JSON file in the user's config directory.
+// Store persists UI state to envmgr-config.json next to the executable.
 type Store struct {
 	mu   sync.RWMutex
 	path string
 	data State
 }
 
-// NewDefault opens the default state store in os.UserConfigDir()/envmgr/state.json.
-// If the new state file does not yet exist, it migrates legacy mise-gui/state.json once.
+// NewDefault opens envmgr-config.json in the executable's directory, creating it on first startup.
 func NewDefault() *Store {
-	base, err := os.UserConfigDir()
-	if err != nil || base == "" {
-		base = "."
-	}
-	target := filepath.Join(base, "envmgr", "state.json")
-	legacy := filepath.Join(base, "mise-gui", "state.json")
-	migrateLegacyState(legacy, target)
-	return New(target)
+	return NewInDir(executableDir())
 }
 
-func migrateLegacyState(legacyPath, targetPath string) {
-	if _, err := os.Stat(targetPath); err == nil {
-		return
+// NewInDir opens (or initializes on first run) envmgr-config.json inside dir.
+func NewInDir(dir string) *Store {
+	cleanDir := filepath.Clean(strings.TrimSpace(dir))
+	if cleanDir == "" || cleanDir == "." {
+		cleanDir = "."
 	}
-	raw, err := os.ReadFile(legacyPath)
-	if err != nil {
-		return
+	if abs, err := filepath.Abs(cleanDir); err == nil {
+		cleanDir = abs
 	}
-	if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
-		return
+	cfgPath := filepath.Join(cleanDir, ConfigFileName)
+	s := New(cfgPath)
+	if _, err := os.Stat(cfgPath); os.IsNotExist(err) {
+		s.mu.Lock()
+		s.saveLocked()
+		s.mu.Unlock()
 	}
-	_ = os.WriteFile(targetPath, raw, 0o644)
+	return s
 }
 
-// New opens a state store at a specific file path.
+func executableDir() string {
+	if exe, err := os.Executable(); err == nil && strings.TrimSpace(exe) != "" {
+		if resolved, rerr := filepath.EvalSymlinks(exe); rerr == nil && resolved != "" {
+			exe = resolved
+		}
+		return filepath.Dir(exe)
+	}
+	if wd, err := os.Getwd(); err == nil && strings.TrimSpace(wd) != "" {
+		return wd
+	}
+	return "."
+}
+
+// New opens a state store at a specific JSON file path.
 func New(path string) *Store {
 	s := &Store{
-		path: path,
+		path: filepath.Clean(strings.TrimSpace(path)),
 		data: State{
 			RecentFolders: []FolderEntry{},
 			FavoriteTools: []string{},
@@ -73,6 +86,13 @@ func New(path string) *Store {
 	}
 	s.load()
 	return s
+}
+
+// Path returns the full path of envmgr-config.json.
+func (s *Store) Path() string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.path
 }
 
 func (s *Store) load() {
@@ -100,7 +120,7 @@ func (s *Store) saveLocked() {
 	if err != nil {
 		return
 	}
-	_ = os.WriteFile(s.path, raw, 0o644)
+	_ = os.WriteFile(s.path, append(raw, '\n'), 0o644)
 }
 
 // Snapshot returns a safe copy of current persisted state.

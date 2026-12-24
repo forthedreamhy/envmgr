@@ -1,12 +1,13 @@
 package store
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 )
 
 func TestStoreRecentFoldersLifecycle(t *testing.T) {
-	stateFile := filepath.Join(t.TempDir(), "state.json")
+	stateFile := filepath.Join(t.TempDir(), ConfigFileName)
 	st := New(stateFile)
 
 	dirA := filepath.Join(t.TempDir(), "project-a")
@@ -55,12 +56,31 @@ func TestStoreRecentFoldersLifecycle(t *testing.T) {
 	if len(snap.FavoriteTools) != 1 || snap.FavoriteTools[0] != "node" {
 		t.Fatalf("expected 'go' removed from favorites, got %+v", snap.FavoriteTools)
 	}
+}
 
-	// Legacy state migration copies state when target does not exist yet.
-	migratedPath := filepath.Join(t.TempDir(), "envmgr", "state.json")
-	migrateLegacyState(stateFile, migratedPath)
-	migrated := New(migratedPath).Snapshot()
-	if len(migrated.FavoriteTools) != 1 || migrated.FavoriteTools[0] != "node" {
-		t.Fatalf("expected migrated favorite tools, got %+v", migrated.FavoriteTools)
+func TestNewInDirCreatesConfigFileNextToExe(t *testing.T) {
+	exeDir := t.TempDir()
+	st := NewInDir(exeDir)
+
+	cfgPath := filepath.Join(exeDir, ConfigFileName)
+	if st.Path() != cfgPath {
+		t.Fatalf("expected path %q, got %q", cfgPath, st.Path())
+	}
+	if _, err := os.Stat(cfgPath); err != nil {
+		t.Fatalf("expected %s to be created on first run: %v", ConfigFileName, err)
+	}
+
+	st.ToggleFavoriteTool("maven")
+	entries, err := os.ReadDir(exeDir)
+	if err != nil {
+		t.Fatalf("read exeDir failed: %v", err)
+	}
+	if len(entries) != 1 || entries[0].Name() != ConfigFileName {
+		t.Fatalf("expected only %s in exeDir, got %d entries", ConfigFileName, len(entries))
+	}
+
+	reloaded := NewInDir(exeDir).Snapshot()
+	if len(reloaded.FavoriteTools) != 1 || reloaded.FavoriteTools[0] != "maven" {
+		t.Fatalf("expected reloaded favorite tools, got %+v", reloaded)
 	}
 }

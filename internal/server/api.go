@@ -183,6 +183,7 @@ func (s *Server) handleState(w http.ResponseWriter, r *http.Request) {
 		"state":       s.store.Snapshot(),
 		"can_pick":    s.pickFolder != nil,
 		"working_dir": currentWorkingDir(),
+		"config_file": s.store.Path(),
 	})
 }
 
