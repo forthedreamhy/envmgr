@@ -50,6 +50,66 @@ func TestParsePythonListJSON(t *testing.T) {
 	}
 }
 
+func TestParsePythonListJSONDeduplicatesShimsAndCopies(t *testing.T) {
+	raw := `[
+		{
+			"key": "cpython-3.14.11-windows-x86_64-none",
+			"version": "3.14.11",
+			"version_parts": {"major": 3, "minor": 14, "patch": 11},
+			"path": "D:\\Software\\Scoop\\scoop\\persist\\uv\\python\\shims\\python3.exe",
+			"symlink": null,
+			"url": null,
+			"os": "windows",
+			"variant": "default",
+			"implementation": "cpython",
+			"arch": "x86_64",
+			"libc": "none"
+		},
+		{
+			"key": "cpython-3.14.11-windows-x86_64-none",
+			"version": "3.14.11",
+			"version_parts": {"major": 3, "minor": 14, "patch": 11},
+			"path": "D:\\Software\\Scoop\\scoop\\persist\\uv\\python\\versions\\cpython-3.14.11-windows-x86_64-none\\python.exe",
+			"symlink": null,
+			"url": null,
+			"os": "windows",
+			"variant": "default",
+			"implementation": "cpython",
+			"arch": "x86_64",
+			"libc": "none"
+		},
+		{
+			"key": "cpython-3.14.11-windows-x86_64-none",
+			"version": "3.14.11",
+			"version_parts": {"major": 3, "minor": 14, "patch": 11},
+			"path": null,
+			"symlink": null,
+			"url": "https://example.com/cpython-3.14.11.tar.gz",
+			"os": "windows",
+			"variant": "default",
+			"implementation": "cpython",
+			"arch": "x86_64",
+			"libc": "none"
+		}
+	]`
+
+	items, err := ParsePythonListJSON(raw)
+	if err != nil {
+		t.Fatalf("ParsePythonListJSON failed: %v", err)
+	}
+	if len(items) != 1 {
+		t.Fatalf("expected 1 deduplicated entry, got %d: %+v", len(items), items)
+	}
+	got := items[0]
+	wantPath := `D:\Software\Scoop\scoop\persist\uv\python\versions\cpython-3.14.11-windows-x86_64-none\python.exe`
+	if got.Path != wantPath {
+		t.Fatalf("expected non-shim path %q, got %q", wantPath, got.Path)
+	}
+	if !got.Installed || got.URL != "https://example.com/cpython-3.14.11.tar.gz" {
+		t.Fatalf("expected installed entry with preserved URL, got %+v", got)
+	}
+}
+
 func TestParseToolList(t *testing.T) {
 	raw := "ruff v0.8.4 [python 3.12.16]\n- ruff.exe\nhttpie v3.2.4\n- http.exe\n- https.exe\n"
 	tools := ParseToolList(raw)

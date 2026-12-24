@@ -309,7 +309,12 @@ code, .mono {
   display: flex;
   flex-direction: column;
   border-top: 1px solid var(--border);
-  padding-top: 12px;
+  padding-top: 10px;
+}
+
+.folder-nav-item {
+  margin-bottom: 10px;
+  flex-shrink: 0;
 }
 
 .sidebar-section-header {

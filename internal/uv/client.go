@@ -337,6 +337,7 @@ func ParsePythonListJSON(raw string) ([]PythonEntry, error) {
 	}
 
 	out := make([]PythonEntry, 0, len(rawItems))
+	indexByKey := make(map[string]int, len(rawItems))
 	for _, r := range rawItems {
 		pathVal := deref(r.Path)
 		entry := PythonEntry{
@@ -354,9 +355,56 @@ func ParsePythonListJSON(raw string) ([]PythonEntry, error) {
 			Installed:      pathVal != "",
 			IsPrerelease:   prereleaseRegex.MatchString(r.Version),
 		}
+		dedupeKey := pythonEntryDedupeKey(entry)
+		if idx, exists := indexByKey[dedupeKey]; exists {
+			out[idx] = mergePythonEntry(out[idx], entry)
+			continue
+		}
+		indexByKey[dedupeKey] = len(out)
 		out = append(out, entry)
 	}
 	return out, nil
+}
+
+func pythonEntryDedupeKey(e PythonEntry) string {
+	if k := strings.TrimSpace(e.Key); k != "" {
+		return strings.ToLower(k)
+	}
+	return strings.ToLower(fmt.Sprintf("%s|%s|%s|%s|%s", e.Implementation, e.Version, e.Variant, e.OS, e.Arch))
+}
+
+func mergePythonEntry(existing, candidate PythonEntry) PythonEntry {
+	winner, other := existing, candidate
+	if pythonEntryRank(candidate) > pythonEntryRank(existing) {
+		winner, other = candidate, existing
+	}
+	if winner.URL == "" && other.URL != "" {
+		winner.URL = other.URL
+	}
+	if winner.Path == "" && other.Path != "" {
+		winner.Path = other.Path
+		winner.Installed = true
+	}
+	return winner
+}
+
+func pythonEntryRank(e PythonEntry) int {
+	if !e.Installed {
+		return 0
+	}
+	score := 10
+	if e.Symlink == "" {
+		score += 4
+	}
+	if !isShimPath(e.Path) {
+		score += 8
+	}
+	return score
+}
+
+func isShimPath(p string) bool {
+	norm := strings.ToLower(filepath.ToSlash(p))
+	return strings.Contains(norm, "/shims/")
 }
 
 // ParseToolList parses the output of `uv tool list --show-python`.

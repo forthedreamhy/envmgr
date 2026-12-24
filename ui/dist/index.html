@@ -37,15 +37,6 @@
           <span class="nav-label">全局概览</span>
           <span class="nav-badge" id="badge-global">0</span>
         </button>
-        <button class="nav-item" data-tab="folder">
-          <span class="nav-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
-            </svg>
-          </span>
-          <span class="nav-label">文件夹版本</span>
-          <span class="nav-badge accent" id="badge-folder">未选</span>
-        </button>
         <button class="nav-item" data-tab="installed">
           <span class="nav-icon" aria-hidden="true">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
@@ -116,6 +107,15 @@
       </nav>
 
       <div class="sidebar-section">
+        <button class="nav-item folder-nav-item" data-tab="folder">
+          <span class="nav-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z" />
+            </svg>
+          </span>
+          <span class="nav-label">文件夹版本</span>
+          <span class="nav-badge accent" id="badge-folder">未选</span>
+        </button>
         <div class="sidebar-section-header">
           <span>快捷文件夹</span>
           <button class="btn-icon" id="btn-sidebar-pick" title="选择文件夹">＋</button>
