@@ -39,6 +39,13 @@ func NewClient() *Client {
 	}
 }
 
+// NewClientWithBinary constructs a Client pinned to a specific mise binary path.
+func NewClientWithBinary(binary string) *Client {
+	return &Client{
+		binary: binary,
+	}
+}
+
 func findMiseBinary() string {
 	if p, err := exec.LookPath("mise"); err == nil {
 		return p

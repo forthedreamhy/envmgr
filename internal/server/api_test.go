@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/forthedreamhy/envmgr/internal/mise"
 	"github.com/forthedreamhy/envmgr/internal/store"
@@ -91,5 +92,48 @@ func TestAPIRoutesValidationAndState(t *testing.T) {
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/uv/cache/clean", bytes.NewBufferString(`{"confirm":"no"}`)))
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 when uv cache clean confirmation is invalid, got %d", rec.Code)
+	}
+}
+
+func TestCleanDownloadsRoutesAccepted(t *testing.T) {
+	tmp := t.TempDir()
+	st := store.New(filepath.Join(tmp, "state.json"))
+	tm := tasks.NewManager()
+	// Use nonexistent binary paths so the async tasks exit cleanly without touching host mise/uv caches.
+	client := mise.NewClientWithBinary(filepath.Join(tmp, "missing-mise"))
+	uvClient := uv.NewClientWithBinary(filepath.Join(tmp, "missing-uv"))
+	srv := New(client, uvClient, st, tm, nil, nil)
+
+	waitTaskDone := func(id string) {
+		deadline := time.Now().Add(3 * time.Second)
+		for time.Now().Before(deadline) {
+			if tk, ok := tm.Get(id); ok && tk.Status != tasks.StatusRunning {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("task %s did not finish in time", id)
+	}
+
+	for _, tc := range []struct {
+		endpoint string
+		wantName string
+	}{
+		{endpoint: "/api/actions/clean-downloads", wantName: "清理 mise 安装包与残留"},
+		{endpoint: "/api/uv/clean-downloads", wantName: "清理 uv 安装包与残留"},
+	} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, tc.endpoint, nil))
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("%s expected 202, got %d: %s", tc.endpoint, rec.Code, rec.Body.String())
+		}
+		var task tasks.Task
+		if err := json.Unmarshal(rec.Body.Bytes(), &task); err != nil {
+			t.Fatalf("%s decode task failed: %v", tc.endpoint, err)
+		}
+		if task.ID == "" || task.Title != tc.wantName {
+			t.Fatalf("%s unexpected task: %+v", tc.endpoint, task)
+		}
+		waitTaskDone(task.ID)
 	}
 }

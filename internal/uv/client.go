@@ -31,6 +31,11 @@ func NewClient() *Client {
 	return &Client{binary: findUVBinary()}
 }
 
+// NewClientWithBinary constructs a Client pinned to a specific uv binary path.
+func NewClientWithBinary(binary string) *Client {
+	return &Client{binary: binary}
+}
+
 func findUVBinary() string {
 	if p, err := exec.LookPath("uv"); err == nil {
 		return p

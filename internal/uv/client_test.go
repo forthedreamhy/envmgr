@@ -1,6 +1,10 @@
 package uv
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestParsePythonListJSON(t *testing.T) {
 	raw := `[
@@ -124,5 +128,52 @@ func TestParseToolList(t *testing.T) {
 	}
 	if len(ParseToolList("No tools installed\n")) != 0 {
 		t.Fatalf("expected empty list for 'No tools installed'")
+	}
+}
+
+func TestCleanDirContentsAndTempEntries(t *testing.T) {
+	pyDir := t.TempDir()
+	tempDir := filepath.Join(pyDir, ".temp")
+	if err := os.MkdirAll(filepath.Join(tempDir, "cpython-staging"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tempDir, "cpython-staging", "archive.tar.gz"), []byte("abcdef"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	keepDir := filepath.Join(pyDir, "cpython-3.14.11-windows-x86_64-none")
+	if err := os.MkdirAll(keepDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	keepFiles := []string{
+		filepath.Join(pyDir, ".gitignore"),
+		filepath.Join(pyDir, ".lock"),
+		filepath.Join(keepDir, "python.exe"),
+	}
+	for _, p := range keepFiles {
+		if err := os.WriteFile(p, []byte("keep"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(pyDir, ".tmp-python.download"), []byte("1234"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rm, freed, warns := CleanDirContents(tempDir)
+	if len(warns) != 0 || rm != 1 || freed != 6 {
+		t.Fatalf("unexpected .temp clean result: rm=%d freed=%d warns=%v", rm, freed, warns)
+	}
+	if st, err := os.Stat(tempDir); err != nil || !st.IsDir() {
+		t.Fatalf("expected .temp dir itself to remain")
+	}
+
+	rmTmp, freedTmp, tmpWarns := CleanTempEntries(pyDir)
+	if len(tmpWarns) != 0 || rmTmp != 1 || freedTmp != 4 {
+		t.Fatalf("unexpected temp entries result: rm=%d freed=%d warns=%v", rmTmp, freedTmp, tmpWarns)
+	}
+	for _, p := range keepFiles {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("expected %s to remain untouched: %v", p, err)
+		}
 	}
 }

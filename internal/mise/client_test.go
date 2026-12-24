@@ -117,3 +117,78 @@ func TestValidateArgAndStripANSI(t *testing.T) {
 		t.Fatalf("unexpected stripped string: %q", clean)
 	}
 }
+
+func TestCleanDirContentsAndTempEntries(t *testing.T) {
+	root := t.TempDir()
+
+	// 1. downloads directory cleanup removes archives and subdirs while preserving downloads itself.
+	downloadsDir := filepath.Join(root, "downloads")
+	nodeDlDir := filepath.Join(downloadsDir, "node", "22.14.0")
+	if err := os.MkdirAll(nodeDlDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("installer-archive-bytes")
+	if err := os.WriteFile(filepath.Join(nodeDlDir, "node.zip"), payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(downloadsDir, "go"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	removed, freed, warns := CleanDirContents(downloadsDir)
+	if len(warns) != 0 {
+		t.Fatalf("unexpected warnings: %v", warns)
+	}
+	if removed != 2 {
+		t.Fatalf("expected 2 top-level entries removed, got %d", removed)
+	}
+	if freed != int64(len(payload)) {
+		t.Fatalf("expected freed=%d, got %d", len(payload), freed)
+	}
+	if st, err := os.Stat(downloadsDir); err != nil || !st.IsDir() {
+		t.Fatalf("expected downloads directory to remain intact")
+	}
+	if entries, err := os.ReadDir(downloadsDir); err != nil || len(entries) != 0 {
+		t.Fatalf("expected downloads directory to be empty, got %d entries (err=%v)", len(entries), err)
+	}
+
+	// 2. installs directory temp cleanup removes only explicit temp/incomplete leftovers.
+	installsDir := filepath.Join(root, "installs")
+	keepVersionDir := filepath.Join(installsDir, "node", "22.14.0")
+	if err := os.MkdirAll(keepVersionDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	keepFiles := []string{
+		filepath.Join(installsDir, ".mise-installs.toml"),
+		filepath.Join(installsDir, "node", ".mise.backend.toml"),
+		filepath.Join(keepVersionDir, "node.exe"),
+	}
+	for _, p := range keepFiles {
+		if err := os.WriteFile(p, []byte("keep"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tmpDir := filepath.Join(installsDir, "node", ".tmp-extract")
+	if err := os.MkdirAll(tmpDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tmpDir, "part.bin"), []byte("12345"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(installsDir, ".incomplete-go"), []byte("123"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	rmTmp, freedTmp, tmpWarns := CleanTempEntries(installsDir, 1)
+	if len(tmpWarns) != 0 {
+		t.Fatalf("unexpected temp warnings: %v", tmpWarns)
+	}
+	if rmTmp != 2 || freedTmp != 8 {
+		t.Fatalf("expected 2 temp entries / 8 bytes removed, got %d / %d", rmTmp, freedTmp)
+	}
+	for _, p := range keepFiles {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("expected %s to remain untouched, got err=%v", p, err)
+		}
+	}
+}

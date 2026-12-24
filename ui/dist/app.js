@@ -1382,14 +1382,16 @@
 
   let confirmCallback = null;
 
-  function openConfirmModal({ title = '确认操作', message = '', detail = '', okText = '确认', onConfirm }) {
+  function openConfirmModal({ title = '确认操作', message = '', detail = '', okText = '确认', okClass = 'danger-solid', onConfirm }) {
     closeDropdown();
     $('confirm-modal-title').textContent = title;
     $('confirm-modal-message').textContent = message;
     const detailEl = $('confirm-modal-detail');
     detailEl.textContent = detail || '';
     detailEl.classList.toggle('hidden', !detail);
-    $('btn-confirm-ok').textContent = okText;
+    const okBtn = $('btn-confirm-ok');
+    okBtn.textContent = okText;
+    okBtn.className = `btn ${okClass}`;
     confirmCallback = onConfirm || null;
     $('confirm-modal-backdrop').classList.remove('hidden');
   }
@@ -1967,12 +1969,78 @@
       }
     };
 
+    const joinSubDir = (base, child) => {
+      if (!base) return '';
+      const sep = base.includes('\\') ? '\\' : '/';
+      const trimmed = base.replace(/[\\/]+$/, '');
+      return `${trimmed}${sep}${child}`;
+    };
+
+    $('btn-sidebar-mise-clean').addEventListener('click', () => {
+      if (!state.overview?.mise_available) {
+        showToast('未检测到可用的 mise 命令', 'error');
+        return;
+      }
+      const dirs = state.overview?.doctor?.dirs || {};
+      const lines = [];
+      if (dirs.data) {
+        lines.push(`• 下载安装包目录：${joinSubDir(dirs.data, 'downloads')}`);
+        lines.push(`• 安装临时残留：${joinSubDir(dirs.data, 'installs')} 下的临时/未完成文件`);
+      }
+      if (dirs.cache) {
+        lines.push(`• mise 缓存目录：${dirs.cache} (mise cache clear)`);
+      } else {
+        lines.push('• mise 缓存目录 (mise cache clear)');
+      }
+      openConfirmModal({
+        title: '清理 mise 安装包与残留',
+        message: '将清理 mise 下载的安装包、安装临时残留与本地缓存，不会删除已安装的工具版本与配置。',
+        detail: lines.join('\n'),
+        okText: '立即清理',
+        okClass: 'primary',
+        onConfirm: () => {
+          startAction('/api/actions/clean-downloads', {}, '正在清理 mise 安装包与残留...');
+        }
+      });
+    });
+
     $('btn-sidebar-mise-refresh').addEventListener('click', (e) => {
       runIconRefresh(e.currentTarget, async () => {
         await loadOverview();
         if (state.currentFolder?.dir) await loadFolder(state.currentFolder.dir, false);
         if (state.tab === 'available' && state.selectedTool) await loadRemoteVersions(state.selectedTool);
         showToast('已刷新 mise 状态', 'success');
+      });
+    });
+
+    $('btn-sidebar-uv-clean').addEventListener('click', () => {
+      const info = state.uvOverview?.info || {};
+      if (!info.available) {
+        showToast('未检测到可用的 uv 命令', 'error');
+        return;
+      }
+      const lines = [];
+      const cacheSize = info.cache_size ? `（当前占用 ${info.cache_size}）` : '';
+      if (info.cache_dir) {
+        lines.push(`• 下载与构建缓存：${info.cache_dir}${cacheSize} (uv cache clean)`);
+      } else {
+        lines.push(`• uv 下载与构建缓存${cacheSize} (uv cache clean)`);
+      }
+      if (info.python_dir) {
+        lines.push(`• Python 安装残留：${joinSubDir(info.python_dir, '.temp')} 及临时文件`);
+      }
+      if (info.tool_dir) {
+        lines.push(`• 工具安装残留：${joinSubDir(info.tool_dir, '.temp')} 及临时文件`);
+      }
+      openConfirmModal({
+        title: '清理 uv 安装包与残留',
+        message: '将清理 uv 下载缓存与 Python / 工具安装临时残留，不会删除已安装的 Python 版本与全局工具。',
+        detail: lines.join('\n'),
+        okText: '立即清理',
+        okClass: 'uv-primary',
+        onConfirm: () => {
+          startAction('/api/uv/clean-downloads', {}, '正在清理 uv 安装包与残留...');
+        }
       });
     });
 

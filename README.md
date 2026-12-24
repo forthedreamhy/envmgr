@@ -36,7 +36,7 @@
 
 #### 桌面体验
 - **文件夹双向联动**：在「文件夹版本」页同时查看并切换该目录的 `mise` 工具与 `uv Python`（`.python-version` / `.venv`），刷新时同步更新已安装版本列表。
-- **独立显式刷新**：左侧栏 `MISE` 与 `UV` 分组标题旁提供一键刷新按钮，方便在命令行安装或变更工具后手动同步状态。
+- **独立显式刷新与清理**：左侧栏 `MISE` 与 `UV` 分组标题旁提供一键刷新与安装包/安装残留清理按钮，支持同步状态并安全清理下载目录、临时残留与本地缓存（不影响已安装版本）。
 - **便携单文件配置**：首次启动在可执行文件同目录自动生成 `envmgr-config.json`，集中保存收藏工具、快捷文件夹与上次打开目录（并在「全局概览 → 环境路径」中提供一键打开与复制）。
 - **实时任务日志抽屉**：所有安装、切换、卸载等操作在后台异步执行并实时流式输出命令日志，完成后自动刷新界面状态。
 - **深浅色主题**：内置深色/浅色主题切换并自动本地持久化记忆。
@@ -87,7 +87,7 @@ go test ./...
 
 #### Desktop Experience
 - **Unified Project Folder View**: Selecting a folder loads and manages both `mise` tools and `uv` Python (`.python-version` / `.venv`) side by side, with folder refresh staying in sync with installed versions.
-- **Explicit Per-Engine Refresh**: Dedicated refresh buttons on the `MISE` and `UV` sidebar group headers make it easy to resync state after CLI installations.
+- **Explicit Per-Engine Refresh & Cleanup**: Dedicated refresh and download/leftover cleanup buttons on the `MISE` and `UV` sidebar group headers make it easy to resync state and safely clear downloaded archives, temporary install leftovers, and caches without touching installed versions.
 - **Portable Config File**: Automatically creates `envmgr-config.json` next to the executable on first launch to store favorite tools, recent/pinned folders, and the last opened directory (with quick copy and open-folder actions in Overview).
 - **Live Task Log Drawer**: All mutating commands run asynchronously in the background with real-time log streaming and automatic UI refresh upon completion.
 - **Dark & Light Themes**: Built-in dark/light theme switcher persisted locally.

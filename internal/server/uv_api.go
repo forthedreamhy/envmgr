@@ -28,6 +28,7 @@ func (s *Server) registerUVRoutes() {
 
 	s.mux.HandleFunc("POST /api/uv/cache/prune", s.handleUVCachePrune)
 	s.mux.HandleFunc("POST /api/uv/cache/clean", s.handleUVCacheClean)
+	s.mux.HandleFunc("POST /api/uv/clean-downloads", s.handleUVCleanDownloads)
 }
 
 func (s *Server) handleUVOverview(w http.ResponseWriter, r *http.Request) {
@@ -333,6 +334,13 @@ func (s *Server) handleUVCacheClean(w http.ResponseWriter, r *http.Request) {
 	args := []string{"cache", "clean"}
 	task := s.tasks.Start("uv 清空全部缓存", formatUVCmd(args), "", func(ctx context.Context, emit func(string)) error {
 		return s.uvClient.RunStreaming(ctx, "", emit, args...)
+	})
+	writeJSON(w, http.StatusAccepted, task)
+}
+
+func (s *Server) handleUVCleanDownloads(w http.ResponseWriter, r *http.Request) {
+	task := s.tasks.Start("清理 uv 安装包与残留", "uv cache clean + 清理 .temp 安装残留", "", func(ctx context.Context, emit func(string)) error {
+		return s.uvClient.CleanDownloads(ctx, emit)
 	})
 	writeJSON(w, http.StatusAccepted, task)
 }

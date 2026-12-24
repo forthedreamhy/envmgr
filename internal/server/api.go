@@ -71,6 +71,7 @@ func (s *Server) registerRoutes(assets fs.FS) {
 	s.mux.HandleFunc("POST /api/actions/unuse", s.handleUnuse)
 	s.mux.HandleFunc("POST /api/actions/trust", s.handleTrust)
 	s.mux.HandleFunc("POST /api/actions/prune", s.handlePrune)
+	s.mux.HandleFunc("POST /api/actions/clean-downloads", s.handleCleanDownloads)
 
 	s.mux.HandleFunc("GET /api/tasks", s.handleTasks)
 	s.mux.HandleFunc("POST /api/tasks/clear", s.handleClearTasks)
@@ -536,6 +537,13 @@ func (s *Server) handlePrune(w http.ResponseWriter, r *http.Request) {
 	args := []string{"prune", "--yes"}
 	task := s.tasks.Start("清理未使用的已安装版本", formatCmd(args), "", func(ctx context.Context, emit func(string)) error {
 		return s.client.RunStreaming(ctx, "", emit, args...)
+	})
+	writeJSON(w, http.StatusAccepted, task)
+}
+
+func (s *Server) handleCleanDownloads(w http.ResponseWriter, r *http.Request) {
+	task := s.tasks.Start("清理 mise 安装包与残留", "mise cache clear + 清理 downloads / 安装临时残留", "", func(ctx context.Context, emit func(string)) error {
+		return s.client.CleanDownloads(ctx, emit)
 	})
 	writeJSON(w, http.StatusAccepted, task)
 }
