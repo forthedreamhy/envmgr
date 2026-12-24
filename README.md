@@ -56,12 +56,20 @@ go run -tags desktop,production .
 # 2. 编译为独立无控制台窗口的可执行文件
 go build -tags desktop,production -ldflags "-s -w -H windowsgui" -o envmgr.exe .
 
-# 3. 可选：以本地 Web 模式启动
-.\envmgr.exe --web :8787
+# 3. 可选：以本机 Web 模式启动（仅监听回环地址）
+.\envmgr.exe --web 127.0.0.1:8787
 
 # 4. 运行单元测试
 go test ./...
 ```
+
+> [!WARNING]
+> **Web 模式安全说明**
+>
+> - Web 模式仅推荐用于本机开发与调试。请显式指定 `127.0.0.1`，并在浏览器中打开 `http://127.0.0.1:8787`。当前版本的启动日志在传入完整监听地址时可能显示不正确，请以实际指定的地址为准。
+> - 不带主机地址的 `--web :8787` 会监听所有可用网络接口，而不是仅监听本机；打印本机访问地址不代表服务只允许本机连接。其他设备是否能访问取决于防火墙及网络配置。
+> - Web 服务使用 HTTP，且具备安装、卸载、切换运行时版本、修改项目配置和清理缓存等本地管理能力。若其他设备能够访问服务，可能造成环境配置被意外修改或数据丢失。请勿直接暴露到公网或不受信任的局域网，也不要通过端口转发对外开放。
+> - 如确需远程访问，请自行设置严格的访问权限、身份认证、HTTPS 和防火墙规则。普通 Wails 桌面模式不启动此独立 Web 服务，日常使用推荐桌面模式。
 
 ---
 
@@ -107,9 +115,17 @@ go run -tags desktop,production .
 # 2. Build standalone GUI executable (no console window)
 go build -tags desktop,production -ldflags "-s -w -H windowsgui" -o envmgr.exe .
 
-# 3. Optional: launch in local web server mode
-.\envmgr.exe --web :8787
+# 3. Optional: launch in local web server mode (loopback only)
+.\envmgr.exe --web 127.0.0.1:8787
 
 # 4. Run unit tests
 go test ./...
 ```
+
+> [!WARNING]
+> **Web Mode Security**
+>
+> - Web mode is recommended only for local development and debugging. Explicitly bind to `127.0.0.1` and open `http://127.0.0.1:8787` in your browser. The current startup log may display an incorrect URL when given a complete listen address; use the address you specified instead.
+> - A hostless address such as `--web :8787` listens on all available network interfaces, not just localhost. Printing a local URL does not restrict access to this machine. Actual reachability depends on firewall and network configuration.
+> - The Web service uses HTTP and provides local management operations such as installing, uninstalling and switching runtime versions, modifying project configuration, and clearing caches. Access from other devices may lead to unintended configuration changes or data loss. Do not expose it directly to the public internet or untrusted local networks, including through port forwarding.
+> - If remote access is necessary, configure strict access controls, authentication, HTTPS, and firewall rules yourself. The normal Wails desktop mode does not start this standalone Web service and is recommended for daily use.
