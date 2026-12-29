@@ -5,7 +5,7 @@
 <h1 align="center">envmgr</h1>
 
 <p align="center">
-  <strong>A lightweight desktop GUI for <a href="https://mise.jdx.dev/">mise</a> and <a href="https://docs.astral.sh/uv/">uv</a>, built with Go &amp; Wails v2.</strong>
+  <strong>A lightweight desktop GUI for <a href="https://mise.jdx.dev/">mise</a> and <a href="https://docs.astral.sh/uv/">uv</a>, built with Rust &amp; WebView2 (<a href="https://github.com/tauri-apps/wry">wry</a> / <a href="https://github.com/tauri-apps/tao">tao</a>).</strong>
 </p>
 
 <p align="center">
@@ -16,7 +16,7 @@
 
 ## 中文
 
-`envmgr` 是一款使用 **Go + Wails v2（Windows 原生 WebView2，无需 CGO）** 构建的桌面环境与版本管理工具，统一集成 [mise](https://mise.jdx.dev/) 与 [uv](https://docs.astral.sh/uv/)，开箱即用、单文件部署。
+`envmgr` 是一款使用 **Rust + `tao`/`wry`（Windows 原生 WebView2）+ `axum`** 构建的桌面环境与版本管理工具，统一集成 [mise](https://mise.jdx.dev/) 与 [uv](https://docs.astral.sh/uv/)，开箱即用、单文件部署（原 Go + Wails 版本已备份在 `backup/go` 分支）。
 
 ### 主要功能
 
@@ -43,39 +43,39 @@
 
 ### 环境要求
 
-- Go 1.24+（Windows 下无需 CGO / gcc）
+- Rust 1.88+（2024 Edition）
 - 已安装 [mise](https://mise.jdx.dev/) 和/或 [uv](https://docs.astral.sh/uv/)
-- Windows 10/11（系统自带 Microsoft Edge WebView2 Runtime）
+- Windows 10/11（系统自带 Microsoft Edge WebView2 Runtime）；Linux 桌面窗口需安装 `libgtk-3-dev`、`libwebkit2gtk-4.1-dev` 并启用 `--features linux-desktop`（无图形环境可直接使用 `--web` 模式）
 
 ### 编译与运行
 
 ```powershell
 # 1. 直接运行桌面窗口
-go run -tags desktop,production .
+cargo run
 
-# 2. 编译为独立无控制台窗口的可执行文件
-go build -tags desktop,production -ldflags "-s -w -H windowsgui" -o envmgr.exe .
+# 2. 编译为独立无控制台窗口的可执行文件（产物位于 target\release\envmgr.exe）
+cargo build --release
 
 # 3. 可选：以本机 Web 模式启动（仅监听回环地址）
-.\envmgr.exe --web 127.0.0.1:8787
+.\target\release\envmgr.exe --web 127.0.0.1:8787
 
-# 4. 运行单元测试
-go test ./...
+# 4. 运行单元测试与接口测试
+cargo test
 ```
 
 > [!WARNING]
 > **Web 模式安全说明**
 >
-> - Web 模式仅推荐用于本机开发与调试。请显式指定 `127.0.0.1`，并在浏览器中打开 `http://127.0.0.1:8787`。当前版本的启动日志在传入完整监听地址时可能显示不正确，请以实际指定的地址为准。
+> - Web 模式仅推荐用于本机开发与调试。请显式指定 `127.0.0.1`，并在浏览器中打开 `http://127.0.0.1:8787`。
 > - 不带主机地址的 `--web :8787` 会监听所有可用网络接口，而不是仅监听本机；打印本机访问地址不代表服务只允许本机连接。其他设备是否能访问取决于防火墙及网络配置。
 > - Web 服务使用 HTTP，且具备安装、卸载、切换运行时版本、修改项目配置和清理缓存等本地管理能力。若其他设备能够访问服务，可能造成环境配置被意外修改或数据丢失。请勿直接暴露到公网或不受信任的局域网，也不要通过端口转发对外开放。
-> - 如确需远程访问，请自行设置严格的访问权限、身份认证、HTTPS 和防火墙规则。普通 Wails 桌面模式不启动此独立 Web 服务，日常使用推荐桌面模式。
+> - 如确需远程访问，请自行设置严格的访问权限、身份认证、HTTPS 和防火墙规则。普通桌面模式通过 WebView 自定义协议直接路由请求，不启动独立网络监听端口，日常使用推荐桌面模式。
 
 ---
 
 ## English
 
-`envmgr` is a lightweight desktop GUI for managing [mise](https://mise.jdx.dev/) runtimes and the [uv](https://docs.astral.sh/uv/) Python ecosystem. Built with **Go + Wails v2** (native WebView2 on Windows, **zero CGO required**), it compiles into a single standalone executable with embedded frontend assets.
+`envmgr` is a lightweight desktop GUI for managing [mise](https://mise.jdx.dev/) runtimes and the [uv](https://docs.astral.sh/uv/) Python ecosystem. Built with **Rust + `tao`/`wry` (native WebView2 on Windows) + `axum`**, it compiles into a single standalone executable with embedded frontend assets (the previous Go + Wails implementation is preserved on the `backup/go` branch).
 
 ### Features
 
@@ -102,30 +102,30 @@ go test ./...
 
 ### Prerequisites
 
-- Go 1.24+ (no CGO / C compiler needed on Windows)
+- Rust 1.88+ (2024 Edition)
 - [mise](https://mise.jdx.dev/) and/or [uv](https://docs.astral.sh/uv/) installed locally
-- Windows 10/11 with Microsoft Edge WebView2 Runtime
+- Windows 10/11 with Microsoft Edge WebView2 Runtime (Linux native desktop requires `libgtk-3-dev` + `libwebkit2gtk-4.1-dev` and `--features linux-desktop`; `--web` mode works without GUI libs)
 
 ### Build & Run
 
 ```powershell
 # 1. Run desktop window directly
-go run -tags desktop,production .
+cargo run
 
-# 2. Build standalone GUI executable (no console window)
-go build -tags desktop,production -ldflags "-s -w -H windowsgui" -o envmgr.exe .
+# 2. Build standalone GUI executable (no console window, output: target\release\envmgr.exe)
+cargo build --release
 
 # 3. Optional: launch in local web server mode (loopback only)
-.\envmgr.exe --web 127.0.0.1:8787
+.\target\release\envmgr.exe --web 127.0.0.1:8787
 
-# 4. Run unit tests
-go test ./...
+# 4. Run unit & API tests
+cargo test
 ```
 
 > [!WARNING]
 > **Web Mode Security**
 >
-> - Web mode is recommended only for local development and debugging. Explicitly bind to `127.0.0.1` and open `http://127.0.0.1:8787` in your browser. The current startup log may display an incorrect URL when given a complete listen address; use the address you specified instead.
+> - Web mode is recommended only for local development and debugging. Explicitly bind to `127.0.0.1` and open `http://127.0.0.1:8787` in your browser.
 > - A hostless address such as `--web :8787` listens on all available network interfaces, not just localhost. Printing a local URL does not restrict access to this machine. Actual reachability depends on firewall and network configuration.
 > - The Web service uses HTTP and provides local management operations such as installing, uninstalling and switching runtime versions, modifying project configuration, and clearing caches. Access from other devices may lead to unintended configuration changes or data loss. Do not expose it directly to the public internet or untrusted local networks, including through port forwarding.
-> - If remote access is necessary, configure strict access controls, authentication, HTTPS, and firewall rules yourself. The normal Wails desktop mode does not start this standalone Web service and is recommended for daily use.
+> - If remote access is necessary, configure strict access controls, authentication, HTTPS, and firewall rules yourself. The normal desktop mode routes requests internally over a custom WebView protocol without opening a network port and is recommended for daily use.

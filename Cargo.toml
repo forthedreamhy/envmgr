@@ -1,0 +1,51 @@
+[package]
+name = "envmgr"
+version = "0.1.0"
+edition = "2024"
+description = "A lightweight desktop GUI for mise and uv, built with Rust"
+build = "build.rs"
+
+[features]
+default = []
+# Enable native GTK/WebKit2GTK desktop window on Linux (requires libgtk-3-dev & libwebkit2gtk-4.1-dev).
+# Windows (WebView2) and macOS (WKWebView) always include the desktop shell automatically.
+linux-desktop = ["dep:tao", "dep:wry", "dep:rfd", "dep:ico"]
+
+[dependencies]
+axum = "0.8"
+chrono = { version = "0.4", features = ["serde"] }
+http = "1"
+mime_guess = "2"
+regex = "1"
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "io-util", "time", "net", "sync"] }
+tower = { version = "0.5", features = ["util"] }
+which = "8"
+
+# Desktop shell on Windows (native WebView2) and macOS (native WKWebView)
+[target.'cfg(any(windows, target_os = "macos"))'.dependencies]
+ico = "0.6"
+rfd = "0.18"
+tao = "0.38"
+wry = "0.58"
+
+# Optional desktop shell on Linux
+[target.'cfg(target_os = "linux")'.dependencies]
+ico = { version = "0.6", optional = true }
+rfd = { version = "0.18", optional = true }
+tao = { version = "0.38", optional = true }
+wry = { version = "0.58", optional = true }
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

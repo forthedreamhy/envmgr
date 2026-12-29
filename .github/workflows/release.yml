@@ -16,17 +16,16 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
 
       - name: Verify & test
         shell: pwsh
         run: |
-          go vet ./...
-          go test -count=1 ./...
+          cargo test --locked
 
       - name: Build Windows binary & checksum
         shell: pwsh
@@ -35,10 +34,12 @@ jobs:
           $tag = $env:GITHUB_REF_NAME
           New-Item -ItemType Directory -Force -Path dist | Out-Null
 
+          cargo build --release --locked
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
           $exeName = "envmgr-$tag-windows-amd64.exe"
           $exePath = Join-Path dist $exeName
-          go build -tags desktop,production -ldflags "-s -w -H windowsgui" -o $exePath .
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Copy-Item -Path "target/release/envmgr.exe" -Destination $exePath -Force
 
           $hash = (Get-FileHash -Path $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  $exeName" | Set-Content -Path "dist/SHA256SUMS.txt" -Encoding utf8NoBOM

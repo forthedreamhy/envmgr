@@ -1,3 +1,7 @@
+# Rust build artifacts
+/target
+**/*.rs.bk
+
 # Compiled binaries
 *.exe
 *.dll
@@ -8,11 +12,6 @@
 
 # Local runtime config
 /envmgr-config.json
-
-# Test & coverage outputs
-*.test
-*.out
-coverage.*
 
 # OS & editor files
 .DS_Store
