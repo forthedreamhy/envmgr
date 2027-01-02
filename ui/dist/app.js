@@ -763,6 +763,10 @@
       state.canPick = Boolean(res.can_pick);
       state.workingDir = res.working_dir || '';
       state.configFile = res.config_file || '';
+      const brandVerEl = $('brand-version');
+      if (brandVerEl) {
+        brandVerEl.textContent = state.appVersion ? `v${state.appVersion}` : '';
+      }
       renderRecentFolders();
       renderFavoriteChips();
       renderDoctorEnv();
