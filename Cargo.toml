@@ -1,8 +1,8 @@
 [package]
 name = "envmgr"
-version = "2.0.0"
+version = "2.0.1"
 edition = "2024"
-description = "A lightweight desktop GUI for mise and uv, built with Rust"
+description = "Lightweight environment and runtime version manager for mise and uv"
 build = "build.rs"
 
 [features]

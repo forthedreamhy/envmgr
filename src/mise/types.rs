@@ -168,3 +168,22 @@ pub struct FolderStatus {
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub local_config_content: String,
 }
+
+/// Represents a tool with an available newer release from `mise outdated --json`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct OutdatedTool {
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub tool: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub requested: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub current: String,
+    #[serde(default, deserialize_with = "deserialize_null_default")]
+    pub latest: String,
+    #[serde(
+        default,
+        deserialize_with = "deserialize_null_default",
+        skip_serializing_if = "String::is_empty"
+    )]
+    pub bump: String,
+}

@@ -10,8 +10,9 @@ use std::time::Duration;
 
 use axum::Router;
 use axum::body::{Body, Bytes};
-use axum::extract::{Query, State};
-use axum::http::{StatusCode, header};
+use axum::extract::{Query, Request, State};
+use axum::http::{Method, StatusCode, header};
+use axum::middleware::{self, Next};
 use axum::response::Response;
 use axum::routing::{get, post};
 use serde::de::DeserializeOwned;
@@ -20,7 +21,7 @@ use serde_json::json;
 
 use crate::mise;
 use crate::store;
-use crate::tasks;
+use crate::tasks::{self, TaskEngine};
 use crate::ui;
 use crate::util::{base_name_str, clean_path_string, format_cmd, validate_arg};
 use crate::uv;
@@ -43,8 +44,18 @@ pub struct AppState {
 
 /// Builds the Axum router serving `/api/*`, `/api/uv/*`, and optionally embedded static UI assets.
 pub fn build_router(state: Arc<AppState>, serve_assets: bool) -> Router {
+    build_router_with_options(state, serve_assets, false)
+}
+
+/// Builds the Axum router with optional CSRF same-origin protection (enabled for `--web` mode).
+pub fn build_router_with_options(
+    state: Arc<AppState>,
+    serve_assets: bool,
+    protect_csrf: bool,
+) -> Router {
     let mut router = Router::new()
         .route("/api/overview", get(handle_overview))
+        .route("/api/outdated", get(handle_outdated))
         .route("/api/registry", get(handle_registry))
         .route("/api/remote", get(handle_remote))
         .route("/api/state", get(handle_state))
@@ -53,6 +64,7 @@ pub fn build_router(state: Arc<AppState>, serve_assets: bool) -> Router {
         .route("/api/folders/pin", post(handle_pin_folder))
         .route("/api/folders/remove", post(handle_remove_folder))
         .route("/api/folders/open-explorer", post(handle_open_explorer))
+        .route("/api/files/open", post(handle_open_file))
         .route("/api/tools/favorite", post(handle_favorite_tool))
         .route("/api/actions/use", post(handle_use))
         .route("/api/actions/install", post(handle_install))
@@ -63,8 +75,13 @@ pub fn build_router(state: Arc<AppState>, serve_assets: bool) -> Router {
         .route("/api/actions/clean-downloads", post(handle_clean_downloads))
         .route("/api/tasks", get(handle_tasks))
         .route("/api/tasks/clear", post(handle_clear_tasks))
+        .route("/api/tasks/cancel", post(handle_cancel_task))
         .merge(uv_api::uv_routes())
         .with_state(state);
+
+    if protect_csrf {
+        router = router.layer(middleware::from_fn(csrf_guard));
+    }
 
     if serve_assets {
         router = router.fallback(ui::serve_asset);
@@ -73,10 +90,84 @@ pub fn build_router(state: Arc<AppState>, serve_assets: bool) -> Router {
     router
 }
 
+/// Blocks cross-site state-changing browser requests in `--web` mode.
+async fn csrf_guard(req: Request, next: Next) -> Response {
+    let is_mutation = !matches!(*req.method(), Method::GET | Method::HEAD | Method::OPTIONS);
+    if is_mutation && req.uri().path().starts_with("/api/") {
+        let headers = req.headers();
+        if let Some(site) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok())
+            && site.eq_ignore_ascii_case("cross-site")
+        {
+            return write_error(StatusCode::FORBIDDEN, "拒绝跨站请求");
+        }
+
+        let origin = headers
+            .get(header::ORIGIN)
+            .and_then(|v| v.to_str().ok())
+            .map(str::trim);
+        if let Some(orig) = origin {
+            let host = headers
+                .get(header::HOST)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            if !origin_matches_host(orig, host) {
+                return write_error(StatusCode::FORBIDDEN, "请求来源不匹配，已拒绝访问");
+            }
+        }
+
+        // For browser requests carrying Origin or Sec-Fetch-Site, require either our custom client
+        // header or JSON Content-Type so cross-site HTML forms / text/plain requests are rejected.
+        let is_browser_req = origin.is_some() || headers.contains_key("sec-fetch-site");
+        if is_browser_req {
+            let has_client_hdr = headers
+                .get("x-envmgr-client")
+                .and_then(|v| v.to_str().ok())
+                .map(|v| v.trim() == "1")
+                .unwrap_or(false);
+            let is_json_ct = headers
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .map(|v| v.to_ascii_lowercase().starts_with("application/json"))
+                .unwrap_or(false);
+            if !has_client_hdr && !is_json_ct {
+                return write_error(StatusCode::FORBIDDEN, "缺少有效客户端请求头");
+            }
+        }
+    }
+
+    next.run(req).await
+}
+
+fn origin_matches_host(origin: &str, host: &str) -> bool {
+    let stripped = origin
+        .strip_prefix("http://")
+        .or_else(|| origin.strip_prefix("https://"));
+    let Some(rest) = stripped else {
+        return false;
+    };
+    let origin_authority = rest.split('/').next().unwrap_or("");
+    if origin_authority.is_empty() || host.trim().is_empty() {
+        return false;
+    }
+    origin_authority.eq_ignore_ascii_case(host.trim())
+}
+
 async fn handle_overview(State(state): State<Arc<AppState>>) -> Response {
     match tokio::time::timeout(Duration::from_secs(30), state.mise_client.overview()).await {
         Ok(resp) => write_json(StatusCode::OK, &resp),
         Err(_) => write_error(StatusCode::GATEWAY_TIMEOUT, "获取 mise 概览超时"),
+    }
+}
+
+async fn handle_outdated(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let refresh = matches!(query.get("refresh").map(String::as_str), Some("1" | "true"));
+    match tokio::time::timeout(Duration::from_secs(30), state.mise_client.outdated(refresh)).await {
+        Ok(Ok(items)) => write_json(StatusCode::OK, &json!({ "items": items })),
+        Ok(Err(err)) => write_error(StatusCode::BAD_REQUEST, &err),
+        Err(_) => write_error(StatusCode::GATEWAY_TIMEOUT, "检查可升级版本超时"),
     }
 }
 
@@ -168,11 +259,14 @@ async fn handle_remote(
         query.get("prerelease").map(String::as_str),
         Some("1" | "true")
     );
+    let refresh = matches!(query.get("refresh").map(String::as_str), Some("1" | "true"));
     let dir = query.get("dir").map(|s| s.trim()).unwrap_or("");
 
     match tokio::time::timeout(
         Duration::from_secs(60),
-        state.mise_client.remote_versions(tool, prerelease, dir),
+        state
+            .mise_client
+            .remote_versions(tool, prerelease, dir, refresh),
     )
     .await
     {
@@ -197,6 +291,7 @@ async fn handle_state(State(state): State<Arc<AppState>>) -> Response {
             "can_pick": state.pick_folder.is_some(),
             "working_dir": current_working_dir(),
             "config_file": state.store.path(),
+            "app_version": env!("CARGO_PKG_VERSION"),
         }),
     )
 }
@@ -353,6 +448,22 @@ async fn handle_open_explorer(body: Bytes) -> Response {
     write_json(StatusCode::OK, &json!({ "ok": true }))
 }
 
+async fn handle_open_file(body: Bytes) -> Response {
+    #[derive(Deserialize)]
+    struct Req {
+        #[serde(default)]
+        path: String,
+    }
+    let req: Req = match decode_json(&body) {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
+    match explorer::open_config_file(&req.path) {
+        Ok(()) => write_json(StatusCode::OK, &json!({ "ok": true })),
+        Err(err) => write_error(StatusCode::BAD_REQUEST, &err),
+    }
+}
+
 async fn handle_use(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
     #[derive(Deserialize)]
     struct Req {
@@ -409,11 +520,17 @@ async fn handle_use(State(state): State<Arc<AppState>>, body: Bytes) -> Response
     let cmd_text = format_cmd("mise", &args);
     let client = Arc::clone(&state.mise_client);
     let dir_for_task = dir.clone();
-    let task = state
-        .tasks
-        .start(title, cmd_text, dir, move |emit| async move {
-            client.run_streaming(&dir_for_task, Some(emit), &args).await
-        });
+    let task = state.tasks.start_with_engine(
+        TaskEngine::Mise,
+        title,
+        cmd_text,
+        dir,
+        move |emit| async move {
+            let res = client.run_streaming(&dir_for_task, Some(emit), &args).await;
+            client.invalidate_caches();
+            res
+        },
+    );
 
     write_json(StatusCode::ACCEPTED, &task)
 }
@@ -459,11 +576,17 @@ async fn handle_install(State(state): State<Arc<AppState>>, body: Bytes) -> Resp
     let cmd_text = format_cmd("mise", &args);
     let client = Arc::clone(&state.mise_client);
     let dir_for_task = dir.clone();
-    let task = state
-        .tasks
-        .start(title, cmd_text, dir, move |emit| async move {
-            client.run_streaming(&dir_for_task, Some(emit), &args).await
-        });
+    let task = state.tasks.start_with_engine(
+        TaskEngine::Mise,
+        title,
+        cmd_text,
+        dir,
+        move |emit| async move {
+            let res = client.run_streaming(&dir_for_task, Some(emit), &args).await;
+            client.invalidate_caches();
+            res
+        },
+    );
 
     write_json(StatusCode::ACCEPTED, &task)
 }
@@ -491,11 +614,16 @@ async fn handle_uninstall(State(state): State<Arc<AppState>>, body: Bytes) -> Re
     let args = vec!["uninstall".to_string(), spec.clone()];
     let cmd_text = format_cmd("mise", &args);
     let client = Arc::clone(&state.mise_client);
-    let task = state.tasks.start(
+    let task = state.tasks.start_with_engine(
+        TaskEngine::Mise,
         format!("卸载 {spec}"),
         cmd_text,
         String::new(),
-        move |emit| async move { client.run_streaming("", Some(emit), &args).await },
+        move |emit| async move {
+            let res = client.run_streaming("", Some(emit), &args).await;
+            client.invalidate_caches();
+            res
+        },
     );
 
     write_json(StatusCode::ACCEPTED, &task)
@@ -560,11 +688,17 @@ async fn handle_unuse(State(state): State<Arc<AppState>>, body: Bytes) -> Respon
     let cmd_text = format_cmd("mise", &args);
     let client = Arc::clone(&state.mise_client);
     let dir_for_task = dir.clone();
-    let task = state
-        .tasks
-        .start(title, cmd_text, dir, move |emit| async move {
-            client.run_streaming(&dir_for_task, Some(emit), &args).await
-        });
+    let task = state.tasks.start_with_engine(
+        TaskEngine::Mise,
+        title,
+        cmd_text,
+        dir,
+        move |emit| async move {
+            let res = client.run_streaming(&dir_for_task, Some(emit), &args).await;
+            client.invalidate_caches();
+            res
+        },
+    );
 
     write_json(StatusCode::ACCEPTED, &task)
 }
@@ -589,11 +723,13 @@ async fn handle_trust(State(state): State<Arc<AppState>>, body: Bytes) -> Respon
     let cmd_text = format_cmd("mise", &args);
     let client = Arc::clone(&state.mise_client);
     let dir_for_task = clean_dir.clone();
-    let task = state
-        .tasks
-        .start(title, cmd_text, clean_dir, move |emit| async move {
-            client.run_streaming(&dir_for_task, Some(emit), &args).await
-        });
+    let task = state.tasks.start_with_engine(
+        TaskEngine::Mise,
+        title,
+        cmd_text,
+        clean_dir,
+        move |emit| async move { client.run_streaming(&dir_for_task, Some(emit), &args).await },
+    );
 
     write_json(StatusCode::ACCEPTED, &task)
 }
@@ -618,11 +754,16 @@ async fn handle_prune(State(state): State<Arc<AppState>>, body: Bytes) -> Respon
     let args = vec!["prune".to_string(), "--yes".to_string()];
     let cmd_text = format_cmd("mise", &args);
     let client = Arc::clone(&state.mise_client);
-    let task = state.tasks.start(
+    let task = state.tasks.start_with_engine(
+        TaskEngine::Mise,
         "清理未使用的已安装版本".to_string(),
         cmd_text,
         String::new(),
-        move |emit| async move { client.run_streaming("", Some(emit), &args).await },
+        move |emit| async move {
+            let res = client.run_streaming("", Some(emit), &args).await;
+            client.invalidate_caches();
+            res
+        },
     );
 
     write_json(StatusCode::ACCEPTED, &task)
@@ -630,25 +771,72 @@ async fn handle_prune(State(state): State<Arc<AppState>>, body: Bytes) -> Respon
 
 async fn handle_clean_downloads(State(state): State<Arc<AppState>>) -> Response {
     let client = Arc::clone(&state.mise_client);
-    let task = state.tasks.start(
+    let task = state.tasks.start_with_engine(
+        TaskEngine::Mise,
         "清理 mise 安装包与残留".to_string(),
         "mise cache clear + 清理 downloads / 安装临时残留".to_string(),
         String::new(),
-        move |emit| async move { client.clean_downloads(Some(emit)).await },
+        move |emit| async move {
+            let res = client.clean_downloads(Some(emit)).await;
+            client.invalidate_caches();
+            res
+        },
     );
 
     write_json(StatusCode::ACCEPTED, &task)
 }
 
-async fn handle_tasks(State(state): State<Arc<AppState>>) -> Response {
-    write_json(StatusCode::OK, &json!({ "tasks": state.tasks.list() }))
+async fn handle_tasks(
+    State(state): State<Arc<AppState>>,
+    Query(query): Query<HashMap<String, String>>,
+) -> Response {
+    let rev = state.tasks.revision();
+    if let Some(since) = query.get("since").and_then(|s| s.parse::<u64>().ok())
+        && since == rev
+    {
+        return write_json(
+            StatusCode::OK,
+            &json!({
+                "revision": rev,
+                "unchanged": true,
+            }),
+        );
+    }
+    write_json(
+        StatusCode::OK,
+        &json!({
+            "revision": rev,
+            "unchanged": false,
+            "tasks": state.tasks.list(),
+        }),
+    )
 }
 
 async fn handle_clear_tasks(State(state): State<Arc<AppState>>) -> Response {
+    let tasks = state.tasks.clear_finished();
     write_json(
         StatusCode::OK,
-        &json!({ "tasks": state.tasks.clear_finished() }),
+        &json!({
+            "revision": state.tasks.revision(),
+            "tasks": tasks,
+        }),
     )
+}
+
+async fn handle_cancel_task(State(state): State<Arc<AppState>>, body: Bytes) -> Response {
+    #[derive(Deserialize)]
+    struct Req {
+        #[serde(default)]
+        id: String,
+    }
+    let req: Req = match decode_json(&body) {
+        Ok(r) => r,
+        Err(resp) => return resp,
+    };
+    match state.tasks.cancel(&req.id) {
+        Ok(task) => write_json(StatusCode::OK, &task),
+        Err(err) => write_error(StatusCode::BAD_REQUEST, &err),
+    }
 }
 
 pub(crate) fn decode_json<T: DeserializeOwned>(body: &Bytes) -> Result<T, Response> {
@@ -711,13 +899,39 @@ mod tests {
             false,
         );
 
-        // GET /api/state
+        // GET /api/state includes app_version
         let resp = app
             .clone()
             .oneshot(Request::get("/api/state").body(Body::empty()).unwrap())
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        let state_json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(state_json["app_version"], env!("CARGO_PKG_VERSION"));
+
+        // GET /api/tasks incremental revision check
+        let resp = app
+            .clone()
+            .oneshot(Request::get("/api/tasks").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        let tasks_json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let rev = tasks_json["revision"].as_u64().unwrap();
+        let resp2 = app
+            .clone()
+            .oneshot(
+                Request::get(format!("/api/tasks?since={rev}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let bytes2 = to_bytes(resp2.into_body(), usize::MAX).await.unwrap();
+        let unchanged_json: serde_json::Value = serde_json::from_slice(&bytes2).unwrap();
+        assert_eq!(unchanged_json["unchanged"], true);
 
         // POST /api/actions/use rejects flag injection
         let resp = app
@@ -727,6 +941,18 @@ mod tests {
                     .body(Body::from(
                         r#"{"scope":"global","tool":"--evil","version":"22"}"#,
                     ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+
+        // POST /api/files/open rejects non-config files
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::post("/api/files/open")
+                    .body(Body::from(r#"{"path":"/tmp/not-allowed.exe"}"#))
                     .unwrap(),
             )
             .await
@@ -793,6 +1019,71 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    }
+
+    #[tokio::test]
+    async fn test_web_mode_csrf_protection() {
+        let tmp = TempDir::new().unwrap();
+        let st = Arc::new(store::Store::new(
+            &tmp.path().join("state.json").to_string_lossy(),
+        ));
+        let tm = Arc::new(tasks::Manager::new());
+        let app = build_router_with_options(
+            Arc::new(AppState {
+                mise_client: Arc::new(mise::Client::new()),
+                uv_client: Arc::new(uv::Client::new()),
+                store: st,
+                tasks: tm,
+                pick_folder: None,
+            }),
+            false,
+            true,
+        );
+
+        // Cross-site Origin is rejected with 403
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::post("/api/tools/favorite")
+                    .header(header::HOST, "127.0.0.1:8787")
+                    .header(header::ORIGIN, "https://evil.example")
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(Body::from(r#"{"tool":"node"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // Browser simple request (text/plain without X-EnvMgr-Client) is rejected with 403
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::post("/api/tools/favorite")
+                    .header(header::HOST, "127.0.0.1:8787")
+                    .header(header::ORIGIN, "http://127.0.0.1:8787")
+                    .header(header::CONTENT_TYPE, "text/plain")
+                    .body(Body::from(r#"{"tool":"node"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+
+        // Same-origin request with X-EnvMgr-Client: 1 succeeds
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::post("/api/tools/favorite")
+                    .header(header::HOST, "127.0.0.1:8787")
+                    .header(header::ORIGIN, "http://127.0.0.1:8787")
+                    .header("x-envmgr-client", "1")
+                    .body(Body::from(r#"{"tool":"node"}"#))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
     }
 
     #[tokio::test]

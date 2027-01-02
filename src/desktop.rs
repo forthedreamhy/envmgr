@@ -6,6 +6,83 @@ use crate::tasks;
 use crate::uv;
 
 #[cfg(any(windows, target_os = "macos", feature = "linux-desktop"))]
+const WINDOW_TITLE: &str = "EnvMgr — mise · uv 运行时与版本管理器";
+
+#[cfg(windows)]
+mod single_instance {
+    use std::ffi::c_void;
+    use std::ptr;
+
+    const ERROR_ALREADY_EXISTS: u32 = 183;
+    const SW_RESTORE: i32 = 9;
+
+    type Handle = *mut c_void;
+    type Hwnd = *mut c_void;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn CreateMutexW(attrs: *mut c_void, initial_owner: i32, name: *const u16) -> Handle;
+        fn GetLastError() -> u32;
+        fn CloseHandle(handle: Handle) -> i32;
+    }
+
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        fn FindWindowW(class_name: *const u16, window_name: *const u16) -> Hwnd;
+        fn IsIconic(hwnd: Hwnd) -> i32;
+        fn ShowWindow(hwnd: Hwnd, cmd_show: i32) -> i32;
+        fn SetForegroundWindow(hwnd: Hwnd) -> i32;
+    }
+
+    fn to_wide_null(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    pub struct SingleInstanceGuard {
+        handle: Handle,
+    }
+
+    impl Drop for SingleInstanceGuard {
+        fn drop(&mut self) {
+            if !self.handle.is_null() {
+                unsafe {
+                    CloseHandle(self.handle);
+                }
+            }
+        }
+    }
+
+    /// Acquires a per-session named mutex. Returns `None` if another EnvMgr instance is already
+    /// running (and attempts to restore & focus its existing window).
+    pub fn acquire_or_focus_existing(window_title: &str) -> Option<SingleInstanceGuard> {
+        let mutex_name = to_wide_null(r"Local\EnvMgrSingleInstanceMutex");
+        let handle = unsafe { CreateMutexW(ptr::null_mut(), 0, mutex_name.as_ptr()) };
+        if handle.is_null() {
+            // If mutex creation unexpectedly fails, allow startup rather than blocking the user.
+            return Some(SingleInstanceGuard {
+                handle: ptr::null_mut(),
+            });
+        }
+        let last_err = unsafe { GetLastError() };
+        if last_err == ERROR_ALREADY_EXISTS {
+            let title_w = to_wide_null(window_title);
+            unsafe {
+                let hwnd = FindWindowW(ptr::null(), title_w.as_ptr());
+                if !hwnd.is_null() {
+                    if IsIconic(hwnd) != 0 {
+                        ShowWindow(hwnd, SW_RESTORE);
+                    }
+                    SetForegroundWindow(hwnd);
+                }
+                CloseHandle(handle);
+            }
+            return None;
+        }
+        Some(SingleInstanceGuard { handle })
+    }
+}
+
+#[cfg(any(windows, target_os = "macos", feature = "linux-desktop"))]
 pub fn run(
     rt_handle: tokio::runtime::Handle,
     mise_client: Arc<mise::Client>,
@@ -28,6 +105,13 @@ pub fn run(
     use wry::{WebContext, WebViewBuilder};
 
     use crate::server::{AppState, FolderPickerFn, build_router};
+    use crate::store::WindowState;
+
+    #[cfg(windows)]
+    let _single_instance = match single_instance::acquire_or_focus_existing(WINDOW_TITLE) {
+        Some(guard) => guard,
+        None => return Ok(()),
+    };
 
     const ICON_ICO: &[u8] = include_bytes!("../assets/icon.ico");
 
@@ -68,6 +152,22 @@ pub fn run(
         }
     }
 
+    fn is_app_origin(url: &str) -> bool {
+        url == "about:blank"
+            || url.starts_with("envmgr://localhost")
+            || url.starts_with("http://envmgr.localhost")
+            || url.starts_with("https://envmgr.localhost")
+    }
+
+    let saved_win = store.window_state();
+    let init_width = saved_win
+        .map(|w| w.width.clamp(960.0, 3840.0))
+        .unwrap_or(1280.0);
+    let init_height = saved_win
+        .map(|w| w.height.clamp(640.0, 2160.0))
+        .unwrap_or(820.0);
+    let init_maximized = saved_win.map(|w| w.maximized).unwrap_or(false);
+
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
@@ -85,6 +185,7 @@ pub fn run(
         })
     });
 
+    let store_for_window = Arc::clone(&store);
     let router = build_router(
         Arc::new(AppState {
             mise_client,
@@ -97,9 +198,10 @@ pub fn run(
     );
 
     let mut wb = WindowBuilder::new()
-        .with_title("EnvMgr — mise · uv 运行时与版本管理器")
-        .with_inner_size(LogicalSize::new(1280.0_f64, 820.0_f64))
-        .with_min_inner_size(LogicalSize::new(960.0_f64, 640.0_f64));
+        .with_title(WINDOW_TITLE)
+        .with_inner_size(LogicalSize::new(init_width, init_height))
+        .with_min_inner_size(LogicalSize::new(960.0_f64, 640.0_f64))
+        .with_maximized(init_maximized);
     if let Some(icon) = load_window_icon() {
         wb = wb.with_window_icon(Some(icon));
     }
@@ -115,6 +217,21 @@ pub fn run(
     let _webview = WebViewBuilder::new_with_web_context(&mut web_context)
         .with_background_color((15, 17, 23, 255))
         .with_devtools(cfg!(debug_assertions))
+        .with_new_window_req_handler(|url, _features| {
+            if !is_app_origin(&url) && crate::server::explorer::is_valid_external_http_url(&url) {
+                let _ = crate::server::explorer::open_external_url(&url);
+            }
+            wry::NewWindowResponse::Deny
+        })
+        .with_navigation_handler(|url| {
+            if is_app_origin(&url) {
+                return true;
+            }
+            if crate::server::explorer::is_valid_external_http_url(&url) {
+                let _ = crate::server::explorer::open_external_url(&url);
+            }
+            false
+        })
         .with_asynchronous_custom_protocol(
             "envmgr".into(),
             move |_webview_id, request, responder| {
@@ -170,15 +287,48 @@ pub fn run(
         .map_err(|e| format!("初始化 WebView 失败: {e}"))?;
 
     let rt_for_dialog = rt_handle;
+    let mut last_normal_size = (init_width, init_height);
 
     event_loop.run(move |event, _, control_flow| {
+        #[cfg(windows)]
+        let _keep_mutex_alive = &_single_instance;
+        let _keep_webview_alive = &_webview;
+
         *control_flow = ControlFlow::Wait;
 
         match event {
             Event::WindowEvent {
+                event: WindowEvent::Resized(phys_size),
+                ..
+            } => {
+                if !window.is_maximized() && phys_size.width > 0 && phys_size.height > 0 {
+                    let logical: LogicalSize<f64> = phys_size.to_logical(window.scale_factor());
+                    if logical.width >= 960.0 && logical.height >= 640.0 {
+                        last_normal_size = (logical.width.round(), logical.height.round());
+                    }
+                }
+            }
+            Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
             } => {
+                let maximized = window.is_maximized();
+                let (width, height) = if maximized {
+                    last_normal_size
+                } else {
+                    let logical: LogicalSize<f64> =
+                        window.inner_size().to_logical(window.scale_factor());
+                    if logical.width >= 960.0 && logical.height >= 640.0 {
+                        (logical.width.round(), logical.height.round())
+                    } else {
+                        last_normal_size
+                    }
+                };
+                store_for_window.save_window_state(WindowState {
+                    width,
+                    height,
+                    maximized,
+                });
                 *control_flow = ControlFlow::Exit;
             }
             Event::UserEvent(UserEvent::PickFolder { default_dir, reply }) => {

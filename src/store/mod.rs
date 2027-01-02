@@ -2,14 +2,25 @@ use std::cmp::Ordering;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
-use crate::util::{base_name_str, clean_path, clean_path_string};
+use crate::util::{base_name_str, clean_path, clean_path_string, strip_windows_verbatim_prefix};
 
 const MAX_RECENT_FOLDERS: usize = 20;
 pub const CONFIG_FILE_NAME: &str = "envmgr-config.json";
+static TMP_SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Persisted desktop window dimensions and maximized state.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
+pub struct WindowState {
+    pub width: f64,
+    pub height: f64,
+    #[serde(default)]
+    pub maximized: bool,
+}
 
 /// Represents a remembered project directory.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -25,7 +36,7 @@ pub struct FolderEntry {
 }
 
 /// Persisted user state for envmgr.
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct State {
     #[serde(default)]
     pub last_folder: String,
@@ -33,9 +44,11 @@ pub struct State {
     pub recent_folders: Vec<FolderEntry>,
     #[serde(default)]
     pub favorite_tools: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub window: Option<WindowState>,
 }
 
-/// Persists UI state to `envmgr-config.json` next to the executable.
+/// Persists UI state to `envmgr-config.json` next to the executable using atomic file replacement.
 pub struct Store {
     path: String,
     data: RwLock<State>,
@@ -57,7 +70,7 @@ impl Store {
             clean_dir = abs;
         }
         let cfg_path = clean_dir.join(CONFIG_FILE_NAME);
-        let cfg_str = cfg_path.to_string_lossy().into_owned();
+        let cfg_str = strip_windows_verbatim_prefix(&cfg_path.to_string_lossy());
         let store = Self::new(&cfg_str);
         if !cfg_path.exists() {
             let guard = store.data.write().expect("store write lock");
@@ -84,6 +97,25 @@ impl Store {
     /// Returns a safe copy of current persisted state.
     pub fn snapshot(&self) -> State {
         self.data.read().expect("store read lock").clone()
+    }
+
+    /// Returns the persisted desktop window size/maximized state, if saved.
+    pub fn window_state(&self) -> Option<WindowState> {
+        self.data.read().expect("store read lock").window
+    }
+
+    /// Persists desktop window dimensions and maximized state.
+    pub fn save_window_state(&self, win: WindowState) {
+        if !win.width.is_finite()
+            || !win.height.is_finite()
+            || win.width < 320.0
+            || win.height < 240.0
+        {
+            return;
+        }
+        let mut data = self.data.write().expect("store write lock");
+        data.window = Some(win);
+        self.save_locked(&data);
     }
 
     /// Adds or removes a tool from favorites (most recently favorited first).
@@ -188,17 +220,37 @@ impl Store {
         data.clone()
     }
 
+    /// Writes configuration atomically via sibling temp file + rename.
     fn save_locked(&self, state: &State) {
         let path = Path::new(&self.path);
-        if let Some(parent) = path.parent()
-            && !parent.as_os_str().is_empty()
-            && fs::create_dir_all(parent).is_err()
-        {
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        if fs::create_dir_all(parent).is_err() {
             return;
         }
-        if let Ok(mut json) = serde_json::to_string_pretty(state) {
-            json.push('\n');
-            let _ = fs::write(path, json);
+        let Ok(mut json) = serde_json::to_string_pretty(state) else {
+            return;
+        };
+        json.push('\n');
+
+        let seq = TMP_SAVE_SEQ.fetch_add(1, AtomicOrdering::Relaxed);
+        let file_name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| CONFIG_FILE_NAME.to_string());
+        let tmp_path = parent.join(format!(".{file_name}.tmp.{}.{seq}", std::process::id()));
+
+        if fs::write(&tmp_path, &json).is_err() {
+            let _ = fs::remove_file(&tmp_path);
+            return;
+        }
+
+        if fs::rename(&tmp_path, path).is_err() {
+            // Fallback for filesystems where rename over existing file fails.
+            let _ = fs::write(path, &json);
+            let _ = fs::remove_file(&tmp_path);
         }
     }
 }
@@ -214,16 +266,16 @@ fn executable_dir() -> String {
     if let Ok(exe) = std::env::current_exe() {
         let resolved = fs::canonicalize(&exe).unwrap_or(exe);
         if let Some(parent) = resolved.parent() {
-            let s = parent.to_string_lossy();
+            let s = strip_windows_verbatim_prefix(&parent.to_string_lossy());
             if !s.trim().is_empty() {
-                return s.into_owned();
+                return s;
             }
         }
     }
     if let Ok(wd) = std::env::current_dir() {
-        let s = wd.to_string_lossy();
+        let s = strip_windows_verbatim_prefix(&wd.to_string_lossy());
         if !s.trim().is_empty() {
-            return s.into_owned();
+            return s;
         }
     }
     ".".to_string()
@@ -311,6 +363,17 @@ mod tests {
 
         let snap = st.toggle_favorite_tool("go");
         assert_eq!(snap.favorite_tools, vec!["node"]);
+
+        // Window state persists across reloads.
+        st.save_window_state(WindowState {
+            width: 1440.0,
+            height: 900.0,
+            maximized: true,
+        });
+        let reloaded_win = Store::new(&state_file_str).window_state().unwrap();
+        assert_eq!(reloaded_win.width, 1440.0);
+        assert_eq!(reloaded_win.height, 900.0);
+        assert!(reloaded_win.maximized);
     }
 
     #[test]
@@ -332,5 +395,21 @@ mod tests {
 
         let reloaded = Store::new_in_dir(&exe_dir_str).snapshot();
         assert_eq!(reloaded.favorite_tools, vec!["maven"]);
+    }
+
+    #[test]
+    fn test_strip_windows_verbatim_prefix() {
+        assert_eq!(
+            strip_windows_verbatim_prefix(r"\\?\D:\Utils\envmgr-config.json"),
+            r"D:\Utils\envmgr-config.json"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix(r"\\?\UNC\server\share\envmgr-config.json"),
+            r"\\server\share\envmgr-config.json"
+        );
+        assert_eq!(
+            strip_windows_verbatim_prefix("/home/user/envmgr-config.json"),
+            "/home/user/envmgr-config.json"
+        );
     }
 }

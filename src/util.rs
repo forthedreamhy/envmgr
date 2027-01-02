@@ -51,6 +51,21 @@ pub fn user_home_dir() -> Option<PathBuf> {
     }
 }
 
+/// Strips Windows extended-length verbatim path prefixes (`\\?\D:\...` -> `D:\...`,
+/// `\\?\UNC\server\share` -> `\\server\share`) so UI and OS shell commands receive normal paths.
+pub fn strip_windows_verbatim_prefix(p: &str) -> String {
+    if let Some(unc) = p.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{unc}");
+    }
+    if let Some(rest) = p.strip_prefix(r"\\?\") {
+        let bytes = rest.as_bytes();
+        if bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
+            return rest.to_string();
+        }
+    }
+    p.to_string()
+}
+
 /// Lexically cleans a path string, approximating Go's `filepath.Clean`.
 pub fn clean_path(raw: &str) -> PathBuf {
     let trimmed = raw.trim();
@@ -58,7 +73,8 @@ pub fn clean_path(raw: &str) -> PathBuf {
         return PathBuf::from(".");
     }
 
-    let path = Path::new(trimmed);
+    let normalized = strip_windows_verbatim_prefix(trimmed);
+    let path = Path::new(&normalized);
     let mut out = PathBuf::new();
     let mut has_root = false;
     let mut normal_depth: usize = 0;
@@ -296,6 +312,7 @@ pub async fn run_command_capture(
 }
 
 /// Executes a command and streams stdout/stderr lines split on `\n` or `\r` in real time.
+/// On non-zero exit, appends up to the last 3 stderr lines to the returned error message.
 pub async fn run_command_streaming(
     binary: &str,
     dir: &str,
@@ -303,6 +320,9 @@ pub async fn run_command_streaming(
     args: &[String],
     on_line: Option<EmitFn>,
 ) -> Result<(), String> {
+    use std::collections::VecDeque;
+    use std::sync::Mutex;
+
     let mut cmd = TokioCommand::new(binary);
     cmd.args(args)
         .stdin(Stdio::null())
@@ -324,14 +344,17 @@ pub async fn run_command_streaming(
     let out_cb = on_line.clone();
     let stdout_task = tokio::spawn(async move {
         if let Some(reader) = stdout {
-            drain_lines_or_cr(reader, out_cb).await;
+            drain_lines_or_cr(reader, out_cb, None).await;
         }
     });
 
+    let stderr_tail: Arc<Mutex<VecDeque<String>>> =
+        Arc::new(Mutex::new(VecDeque::with_capacity(4)));
     let err_cb = on_line;
+    let tail_clone = Arc::clone(&stderr_tail);
     let stderr_task = tokio::spawn(async move {
         if let Some(reader) = stderr {
-            drain_lines_or_cr(reader, err_cb).await;
+            drain_lines_or_cr(reader, err_cb, Some(tail_clone)).await;
         }
     });
 
@@ -342,14 +365,27 @@ pub async fn run_command_streaming(
     if status.success() {
         Ok(())
     } else {
-        match status.code() {
-            Some(c) => Err(format!("exit status {c}")),
-            None => Err("terminated by signal".to_string()),
+        let code_desc = match status.code() {
+            Some(c) => format!("exit status {c}"),
+            None => "terminated by signal".to_string(),
+        };
+        let tail: Vec<String> = stderr_tail
+            .lock()
+            .map(|q| q.iter().cloned().collect())
+            .unwrap_or_default();
+        if tail.is_empty() {
+            Err(code_desc)
+        } else {
+            Err(format!("{code_desc}: {}", tail.join(" | ")))
         }
     }
 }
 
-async fn drain_lines_or_cr<R: AsyncRead + Unpin>(mut reader: R, on_line: Option<EmitFn>) {
+async fn drain_lines_or_cr<R: AsyncRead + Unpin>(
+    mut reader: R,
+    on_line: Option<EmitFn>,
+    tail_sink: Option<Arc<std::sync::Mutex<std::collections::VecDeque<String>>>>,
+) {
     const MAX_LINE_BYTES: usize = 1024 * 1024;
     let mut chunk = [0u8; 8192];
     let mut pending: Vec<u8> = Vec::with_capacity(4096);
@@ -360,7 +396,7 @@ async fn drain_lines_or_cr<R: AsyncRead + Unpin>(mut reader: R, on_line: Option<
             Ok(n) => {
                 for &b in &chunk[..n] {
                     if b == b'\n' || b == b'\r' {
-                        emit_buffer(&mut pending, &on_line);
+                        emit_buffer(&mut pending, &on_line, &tail_sink);
                     } else if pending.len() < MAX_LINE_BYTES {
                         pending.push(b);
                     }
@@ -369,20 +405,32 @@ async fn drain_lines_or_cr<R: AsyncRead + Unpin>(mut reader: R, on_line: Option<
             Err(_) => break,
         }
     }
-    emit_buffer(&mut pending, &on_line);
+    emit_buffer(&mut pending, &on_line, &tail_sink);
 }
 
-fn emit_buffer(buf: &mut Vec<u8>, on_line: &Option<EmitFn>) {
+fn emit_buffer(
+    buf: &mut Vec<u8>,
+    on_line: &Option<EmitFn>,
+    tail_sink: &Option<Arc<std::sync::Mutex<std::collections::VecDeque<String>>>>,
+) {
     if buf.is_empty() {
         return;
     }
     let raw = String::from_utf8_lossy(buf);
     let cleaned = strip_ansi(&raw);
     let trimmed = cleaned.trim();
-    if !trimmed.is_empty()
-        && let Some(cb) = on_line
-    {
-        cb(trimmed.to_string());
+    if !trimmed.is_empty() {
+        if let Some(sink) = tail_sink
+            && let Ok(mut guard) = sink.lock()
+        {
+            if guard.len() >= 3 {
+                guard.pop_front();
+            }
+            guard.push_back(trimmed.to_string());
+        }
+        if let Some(cb) = on_line {
+            cb(trimmed.to_string());
+        }
     }
     buf.clear();
 }

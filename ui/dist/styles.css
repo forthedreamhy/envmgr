@@ -177,6 +177,38 @@ code, .mono {
   letter-spacing: 0.2px;
 }
 
+.brand-github-link {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border-radius: 8px;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  text-decoration: none;
+  transition: background 0.14s, color 0.14s, border-color 0.14s;
+}
+
+.brand-github-link:hover {
+  background: var(--bg-hover);
+  border-color: var(--border);
+  color: var(--text);
+}
+
+.brand-github-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.brand-github-link svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+}
+
 .engine-pill {
   font-family: var(--font-mono);
   font-size: 11.5px;
@@ -1444,6 +1476,13 @@ body.theme-light .dropdown-popover {
   border-right: 1px solid var(--border);
 }
 
+.config-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .config-pane-title {
   font-size: 12px;
   font-weight: 600;
@@ -1761,6 +1800,13 @@ body.theme-light .dropdown-popover {
   display: flex;
   align-items: center;
   gap: 7px;
+}
+
+.task-item-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
 }
 
 .task-logs {

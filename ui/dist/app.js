@@ -45,17 +45,23 @@
     uvFolder: null,
     uvImplFilter: 'all',
     appState: { last_folder: '', recent_folders: [], favorite_tools: [] },
+    appVersion: '',
     canPick: true,
     workingDir: '',
     configFile: '',
     currentFolder: null,
+    outdatedMap: new Map(),
     selectedTool: 'node',
     remoteVersions: [],
     remoteLimit: 120,
     remoteLoading: false,
+    remoteReqSeq: 0,
     registryItems: [],
     registryTotal: 0,
+    registryReqSeq: 0,
+    folderReqSeq: 0,
     tasks: [],
+    tasksRevision: 0,
     runningTaskIds: new Set(),
     pollTimer: null,
     registryDebounce: null,
@@ -113,9 +119,17 @@
 
   async function api(path, options = {}) {
     const opts = { cache: 'no-store', ...options };
+    const method = String(opts.method || 'GET').toUpperCase();
+    const headers = { ...(opts.headers || {}) };
+    if (method !== 'GET' && method !== 'HEAD') {
+      headers['X-EnvMgr-Client'] = '1';
+    }
     if (opts.body && typeof opts.body !== 'string') {
       opts.body = JSON.stringify(opts.body);
-      opts.headers = { 'Content-Type': 'application/json', ...(opts.headers || {}) };
+      headers['Content-Type'] = 'application/json';
+    }
+    if (Object.keys(headers).length > 0) {
+      opts.headers = headers;
     }
     const res = await fetch(path, opts);
     const text = await res.text();
@@ -716,8 +730,28 @@
       if (state.currentFolder) {
         renderFolderView();
       }
+      if (data.mise_available) {
+        loadOutdated(false);
+      }
     } catch (err) {
       showToast(`加载概览失败：${err.message}`, 'error');
+    }
+  }
+
+  async function loadOutdated(refresh = false) {
+    try {
+      const url = refresh ? '/api/outdated?refresh=1' : '/api/outdated';
+      const res = await api(url);
+      const next = new Map();
+      for (const item of (res.items || [])) {
+        if (item.tool && item.latest) {
+          next.set(item.tool.toLowerCase(), item);
+        }
+      }
+      state.outdatedMap = next;
+      renderGlobalToolsTable();
+    } catch {
+      // Outdated check is optional and non-blocking; ignore offline/network errors.
     }
   }
 
@@ -725,6 +759,7 @@
     try {
       const res = await api('/api/state');
       state.appState = res.state || { last_folder: '', recent_folders: [], favorite_tools: [] };
+      state.appVersion = res.app_version || '';
       state.canPick = Boolean(res.can_pick);
       state.workingDir = res.working_dir || '';
       state.configFile = res.config_file || '';
@@ -744,9 +779,11 @@
   async function loadFolder(dir, remember = true) {
     const clean = (dir || '').trim();
     if (!clean) return;
+    const reqSeq = ++state.folderReqSeq;
     try {
       const qs = new URLSearchParams({ dir: clean, remember: remember ? '1' : '0' });
       const res = await api(`/api/folder?${qs.toString()}`);
+      if (reqSeq !== state.folderReqSeq) return;
       state.currentFolder = res.folder;
       if (res.state) {
         state.appState = res.state;
@@ -765,6 +802,7 @@
         showToast(`目录不存在：${clean}`, 'error');
       }
     } catch (err) {
+      if (reqSeq !== state.folderReqSeq) return;
       showToast(`加载文件夹失败：${err.message}`, 'error');
     }
   }
@@ -801,9 +839,10 @@
 
   // ---------- uv Data Loaders & Renderers ----------
 
-  async function loadUVOverview() {
+  async function loadUVOverview(refresh = false) {
     try {
-      const data = await api('/api/uv/overview');
+      const url = refresh ? '/api/uv/overview?refresh=1' : '/api/uv/overview';
+      const data = await api(url);
       state.uvOverview = data;
       renderUVOverview();
       renderUVTools();
@@ -1131,23 +1170,27 @@
   }
 
   async function loadRegistry(query, refresh = false) {
+    const reqSeq = ++state.registryReqSeq;
     try {
       const qs = new URLSearchParams();
       if (query) qs.set('q', query);
       if (refresh) qs.set('refresh', '1');
       const res = await api(`/api/registry?${qs.toString()}`);
+      if (reqSeq !== state.registryReqSeq) return;
       state.registryItems = res.items || [];
       state.registryTotal = res.total || 0;
       $('badge-registry').textContent = state.registryTotal > 0 ? `${state.registryTotal}` : '2400+';
       renderRegistryList(query);
     } catch (err) {
+      if (reqSeq !== state.registryReqSeq) return;
       $('registry-list').innerHTML = `<div class="empty-hint">加载工具目录失败：${esc(err.message)}</div>`;
     }
   }
 
-  async function loadRemoteVersions(tool) {
+  async function loadRemoteVersions(tool, refresh = false) {
     const t = (tool || '').trim();
     if (!t) return;
+    const reqSeq = ++state.remoteReqSeq;
     state.selectedTool = t;
     state.remoteLimit = 120;
     state.remoteLoading = true;
@@ -1161,19 +1204,24 @@
         tool: t,
         prerelease: $('remote-prerelease').checked ? '1' : '0'
       });
+      if (refresh) qs.set('refresh', '1');
       if (state.currentFolder?.exists) {
         qs.set('dir', state.currentFolder.dir);
       }
       const res = await api(`/api/remote?${qs.toString()}`);
+      if (reqSeq !== state.remoteReqSeq) return;
       state.remoteVersions = res.versions || [];
       $('remote-summary').textContent = `共 ${res.total} 个版本`;
       renderRemoteVersions();
     } catch (err) {
+      if (reqSeq !== state.remoteReqSeq) return;
       state.remoteVersions = [];
       $('remote-summary').textContent = '查询失败';
       $('remote-versions-container').innerHTML = `<div class="empty-hint">${esc(err.message)}</div>`;
     } finally {
-      state.remoteLoading = false;
+      if (reqSeq === state.remoteReqSeq) {
+        state.remoteLoading = false;
+      }
     }
   }
 
@@ -1185,7 +1233,7 @@
       if (toastMsg) showToast(toastMsg, 'info');
       state.runningTaskIds.add(task.id);
       openDrawer(true);
-      await pollTasks();
+      await pollTasks(true);
       ensurePolling();
     } catch (err) {
       showToast(err.message, 'error');
@@ -1194,23 +1242,39 @@
 
   function ensurePolling() {
     if (state.pollTimer) return;
-    state.pollTimer = setInterval(pollTasks, 450);
+    state.pollTimer = setInterval(() => pollTasks(false), 450);
   }
 
-  async function pollTasks() {
+  async function pollTasks(force = false) {
     try {
-      const res = await api('/api/tasks');
+      const url = (!force && state.tasksRevision > 0)
+        ? `/api/tasks?since=${state.tasksRevision}`
+        : '/api/tasks';
+      const res = await api(url);
+      if (typeof res.revision === 'number') {
+        state.tasksRevision = res.revision;
+      }
+      if (res.unchanged) {
+        if (state.runningTaskIds.size === 0 && state.pollTimer) {
+          clearInterval(state.pollTimer);
+          state.pollTimer = null;
+        }
+        return;
+      }
+
       const list = res.tasks || [];
       state.tasks = list;
       renderTasks();
 
       const stillRunning = new Set();
+      const finishedEngines = new Set();
       let anyFinishedJustNow = false;
       for (const t of list) {
         if (t.status === 'running') {
           stillRunning.add(t.id);
         } else if (state.runningTaskIds.has(t.id)) {
           anyFinishedJustNow = true;
+          finishedEngines.add(t.engine || 'general');
           if (t.status === 'success') {
             showToast(`完成：${t.title}`, 'success');
           } else {
@@ -1221,7 +1285,7 @@
       state.runningTaskIds = stillRunning;
 
       if (anyFinishedJustNow) {
-        await refreshAfterMutation();
+        await refreshAfterMutation(finishedEngines);
       }
       if (stillRunning.size === 0 && state.pollTimer) {
         clearInterval(state.pollTimer);
@@ -1232,15 +1296,27 @@
     }
   }
 
-  async function refreshAfterMutation() {
-    await Promise.all([loadOverview(), loadUVOverview()]);
+  async function refreshAfterMutation(engines) {
+    const refreshAll = !engines || engines.size === 0 || engines.has('general');
+    const refreshMise = refreshAll || engines.has('mise');
+    const refreshUv = refreshAll || engines.has('uv');
+
+    const jobs = [];
+    if (refreshMise) jobs.push(loadOverview());
+    if (refreshUv) jobs.push(loadUVOverview(true));
+    await Promise.all(jobs);
+
     if (state.currentFolder?.dir) {
-      await loadFolder(state.currentFolder.dir, false);
+      if (refreshMise) {
+        await loadFolder(state.currentFolder.dir, false);
+      } else if (refreshUv && state.currentFolder.exists) {
+        await loadUVFolder(state.currentFolder.dir);
+      }
     }
-    if (state.tab === 'available' && state.selectedTool) {
-      await loadRemoteVersions(state.selectedTool);
+    if (refreshMise && state.tab === 'available' && state.selectedTool) {
+      await loadRemoteVersions(state.selectedTool, false);
     }
-    if (state.uvPythonsLoaded) {
+    if (refreshUv && state.uvPythonsLoaded) {
       await loadUVPythons();
     }
   }
@@ -1313,9 +1389,14 @@
     }
 
     const rows = globals.map((item) => {
+      const outdated = state.outdatedMap.get((item.tool || '').toLowerCase());
+      const hasUpdate = Boolean(outdated && outdated.latest && outdated.latest !== item.version);
       const statusBadge = item.installed
         ? `<span class="badge green">已安装</span>`
         : `<span class="badge amber">未安装</span>`;
+      const updateBadge = hasUpdate
+        ? `<span class="badge cyan" title="发现新版本 ${esc(outdated.latest)}">可升级 ${esc(outdated.latest)}</span>`
+        : '';
       const reqNote = item.requested_version && item.requested_version !== item.version
         ? `<div class="ver-req">配置请求: ${esc(item.requested_version)}</div>` : '';
 
@@ -1326,7 +1407,7 @@
             <div class="ver-pill">${esc(item.version)}</div>
             ${reqNote}
           </td>
-          <td>${statusBadge}</td>
+          <td><div class="row-actions">${statusBadge}${updateBadge}</div></td>
           <td>
             <div class="switch-inline">
               ${renderVersionCSelect('global', item.tool, item.version, item.requested_version, installedMap)}
@@ -1335,6 +1416,7 @@
           </td>
           <td>
             <div class="row-actions">
+              ${hasUpdate ? `<button class="btn primary xs js-upgrade-global" data-tool="${esc(item.tool)}" data-ver="${esc(outdated.latest)}">升级</button>` : ''}
               ${!item.installed ? `<button class="btn primary xs js-install-one" data-tool="${esc(item.tool)}" data-ver="${esc(item.requested_version || item.version)}">安装</button>` : ''}
               <button class="btn ghost xs js-jump-remote" data-tool="${esc(item.tool)}">全部版本</button>
               <button class="btn danger xs js-global-unuse" data-tool="${esc(item.tool)}">移除全局</button>
@@ -1405,30 +1487,39 @@
     const grid = $('doctor-env-grid');
     const doc = state.overview?.doctor;
     const entries = [];
+    if (state.appVersion) {
+      entries.push({
+        label: 'EnvMgr 版本',
+        value: `v${state.appVersion}`,
+        canOpen: false,
+        canOpenFile: false
+      });
+    }
     if (state.configFile) {
       const configDir = state.configFile.replace(/[\\/][^\\/]+$/, '');
       entries.push({
         label: 'EnvMgr 配置文件',
         value: state.configFile,
         openDir: configDir,
-        canOpen: Boolean(configDir)
+        canOpen: Boolean(configDir),
+        canOpenFile: true
       });
     }
     if (doc) {
       entries.push(
-        { label: 'mise 可执行文件', value: doc.binary_path || 'mise', canOpen: false },
-        { label: '全局配置文件', value: doc.global_config_path || '—', canOpen: false },
-        { label: '配置目录 (config)', value: doc.dirs?.config || '—', canOpen: true },
-        { label: '安装数据目录 (data)', value: doc.dirs?.data || '—', canOpen: true },
-        { label: 'Shims 目录', value: doc.dirs?.shims || '—', canOpen: true },
-        { label: '缓存目录 (cache)', value: doc.dirs?.cache || '—', canOpen: true }
+        { label: 'mise 可执行文件', value: doc.binary_path || 'mise', canOpen: false, canOpenFile: false },
+        { label: '全局配置文件', value: doc.global_config_path || '—', canOpen: false, canOpenFile: Boolean(doc.global_config_path) },
+        { label: '配置目录 (config)', value: doc.dirs?.config || '—', canOpen: true, canOpenFile: false },
+        { label: '安装数据目录 (data)', value: doc.dirs?.data || '—', canOpen: true, canOpenFile: false },
+        { label: 'Shims 目录', value: doc.dirs?.shims || '—', canOpen: true, canOpenFile: false },
+        { label: '缓存目录 (cache)', value: doc.dirs?.cache || '—', canOpen: true, canOpenFile: false }
       );
     }
     if (entries.length === 0) {
       grid.innerHTML = '';
       return;
     }
-    grid.innerHTML = entries.map(({ label, value, openDir, canOpen }) => {
+    grid.innerHTML = entries.map(({ label, value, openDir, canOpen, canOpenFile }) => {
       const valid = value && value !== '—';
       const dirTarget = openDir || value;
       return `
@@ -1437,6 +1528,7 @@
           <div class="env-key">${esc(label)}</div>
           <div class="row-actions">
             ${valid ? `<button class="btn ghost xs js-copy-text" data-copy="${esc(value)}">复制</button>` : ''}
+            ${canOpenFile && valid ? `<button class="btn ghost xs js-open-file" data-path="${esc(value)}">打开文件</button>` : ''}
             ${canOpen && dirTarget && dirTarget !== '—' ? `<button class="btn ghost xs js-open-dir" data-dir="${esc(dirTarget)}">打开目录</button>` : ''}
           </div>
         </div>
@@ -1598,17 +1690,26 @@
     const cfgTotal = (f.configs || []).length;
     const summaryMeta = $('folder-configs-summary-meta');
     const previewEl = $('folder-config-preview');
+    const openCfgBtn = $('btn-folder-open-config');
     if (f.local_config_path) {
       const cfgName = baseName(f.local_config_path);
       $('folder-config-preview-title').textContent = `本地配置：${cfgName}`;
       previewEl.textContent = f.local_config_content || '(空文件)';
       previewEl.classList.remove('is-empty');
       if (summaryMeta) summaryMeta.textContent = `${cfgTotal} 个生效配置 · ${cfgName}`;
+      if (openCfgBtn) {
+        openCfgBtn.dataset.path = f.local_config_path;
+        openCfgBtn.classList.remove('hidden');
+      }
     } else {
       $('folder-config-preview-title').textContent = '本地配置预览';
       previewEl.textContent = '暂无本地配置文件';
       previewEl.classList.add('is-empty');
       if (summaryMeta) summaryMeta.textContent = `${cfgTotal} 个生效配置 · 无本地配置`;
+      if (openCfgBtn) {
+        openCfgBtn.dataset.path = '';
+        openCfgBtn.classList.add('hidden');
+      }
     }
   }
 
@@ -1838,24 +1939,43 @@
       return;
     }
 
+    const prevScroll = new Map();
+    body.querySelectorAll('.task-item[data-task-id]').forEach((item) => {
+      const pre = item.querySelector('.task-logs');
+      if (!pre) return;
+      const nearBottom = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 28;
+      prevScroll.set(item.dataset.taskId, { top: pre.scrollTop, nearBottom });
+    });
+
     body.innerHTML = tasks.map((t) => {
       const statusLabel = t.status === 'running' ? '执行中...' : t.status === 'success' ? '已完成' : '失败';
+      const cancelBtn = t.status === 'running'
+        ? `<button type="button" class="btn danger xs js-cancel-task" data-id="${esc(t.id)}">取消</button>`
+        : '';
       return `
-        <div class="task-item">
+        <div class="task-item" data-task-id="${esc(t.id)}">
           <div class="task-item-head">
             <div class="task-item-title">
               <span class="dot ${t.status}"></span>
               <span>${esc(t.title)}</span>
             </div>
-            <span class="badge ${t.status === 'running' ? 'blue' : t.status === 'success' ? 'green' : 'red'}">${statusLabel}</span>
+            <div class="task-item-actions">
+              ${cancelBtn}
+              <span class="badge ${t.status === 'running' ? 'blue' : t.status === 'success' ? 'green' : 'red'}">${statusLabel}</span>
+            </div>
           </div>
           <pre class="task-logs selectable">${esc((t.logs || []).join('\n'))}</pre>
         </div>`;
     }).join('');
 
-    // Auto-scroll running task log panes to the latest output line.
-    body.querySelectorAll('.task-logs').forEach((pre, idx) => {
-      if (tasks[idx]?.status === 'running') {
+    // Preserve user scroll position if scrolled up; follow tail when near bottom or newly started.
+    body.querySelectorAll('.task-item[data-task-id]').forEach((item, idx) => {
+      const pre = item.querySelector('.task-logs');
+      if (!pre) return;
+      const saved = prevScroll.get(item.dataset.taskId);
+      if (saved && !saved.nearBottom) {
+        pre.scrollTop = saved.top;
+      } else if (tasks[idx]?.status === 'running' || saved?.nearBottom) {
         pre.scrollTop = pre.scrollHeight;
       }
     });
@@ -1950,9 +2070,9 @@
 
     $('btn-theme-toggle').addEventListener('click', toggleTheme);
     $('btn-refresh-all').addEventListener('click', async () => {
-      await Promise.all([loadOverview(), loadUVOverview()]);
+      await Promise.all([loadOverview(), loadUVOverview(true), loadOutdated(true)]);
       if (state.currentFolder?.dir) await loadFolder(state.currentFolder.dir, false);
-      if (state.tab === 'available' && state.selectedTool) await loadRemoteVersions(state.selectedTool);
+      if (state.tab === 'available' && state.selectedTool) await loadRemoteVersions(state.selectedTool, true);
       if (state.uvPythonsLoaded) await loadUVPythons();
       showToast('已刷新全部状态', 'success');
     });
@@ -2006,9 +2126,9 @@
 
     $('btn-sidebar-mise-refresh').addEventListener('click', (e) => {
       runIconRefresh(e.currentTarget, async () => {
-        await loadOverview();
+        await Promise.all([loadOverview(), loadOutdated(true)]);
         if (state.currentFolder?.dir) await loadFolder(state.currentFolder.dir, false);
-        if (state.tab === 'available' && state.selectedTool) await loadRemoteVersions(state.selectedTool);
+        if (state.tab === 'available' && state.selectedTool) await loadRemoteVersions(state.selectedTool, true);
         showToast('已刷新 mise 状态', 'success');
       });
     });
@@ -2046,7 +2166,7 @@
 
     $('btn-sidebar-uv-refresh').addEventListener('click', (e) => {
       runIconRefresh(e.currentTarget, async () => {
-        await loadUVOverview();
+        await loadUVOverview(true);
         if (state.uvPythonsLoaded) await loadUVPythons();
         if (state.currentFolder?.exists) await loadUVFolder(state.currentFolder.dir);
         showToast('已刷新 uv 状态', 'success');
@@ -2109,6 +2229,19 @@
         showToast(err.message, 'error');
       }
     });
+
+    const folderOpenCfgBtn = $('btn-folder-open-config');
+    if (folderOpenCfgBtn) {
+      folderOpenCfgBtn.addEventListener('click', async (e) => {
+        const path = e.currentTarget.dataset.path || state.currentFolder?.local_config_path || '';
+        if (!path) return;
+        try {
+          await api('/api/files/open', { method: 'POST', body: { path } });
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+      });
+    }
 
     $('btn-folder-trust').addEventListener('click', () => {
       if (!state.currentFolder?.dir) return;
@@ -2340,7 +2473,7 @@
       startAction('/api/uv/cache/prune', {}, '正在清理 uv 悬空缓存...');
     });
     const refreshUVAll = async () => {
-      await loadUVOverview();
+      await loadUVOverview(true);
       if (state.uvPythonsLoaded) await loadUVPythons();
       if (state.currentFolder?.exists) await loadUVFolder(state.currentFolder.dir);
       showToast('已刷新 uv 状态', 'success');
@@ -2353,7 +2486,7 @@
     });
     $('uv-installed-search').addEventListener('input', renderUVInstalledGrid);
     $('btn-uv-tools-refresh').addEventListener('click', async () => {
-      await loadUVOverview();
+      await loadUVOverview(true);
       showToast('已刷新 uv 工具列表', 'success');
     });
     $('btn-uv-tools-upgrade-all').addEventListener('click', () => {
@@ -2478,7 +2611,7 @@
     });
 
     $('btn-remote-refresh').addEventListener('click', () => {
-      loadRemoteVersions(state.selectedTool);
+      loadRemoteVersions(state.selectedTool, true);
     });
 
     // Drawer controls
@@ -2492,6 +2625,7 @@
       try {
         const res = await api('/api/tasks/clear', { method: 'POST' });
         state.tasks = res.tasks || [];
+        if (typeof res.revision === 'number') state.tasksRevision = res.revision;
         renderTasks();
       } catch (err) {
         showToast(err.message, 'error');
@@ -2640,6 +2774,16 @@
         return;
       }
 
+      const globalUpgrade = e.target.closest('.js-upgrade-global');
+      if (globalUpgrade) {
+        const tool = globalUpgrade.dataset.tool;
+        const version = globalUpgrade.dataset.ver;
+        if (tool && version) {
+          startAction('/api/actions/use', { scope: 'global', tool, version }, `正在升级全局 ${tool}@${version}`);
+        }
+        return;
+      }
+
       const folderSwitch = e.target.closest('.js-folder-switch');
       if (folderSwitch) {
         closeDropdown();
@@ -2738,6 +2882,33 @@
           await api('/api/folders/open-explorer', { method: 'POST', body: { dir: openDirBtn.dataset.dir } });
         } catch (err) {
           showToast(err.message, 'error');
+        }
+        return;
+      }
+
+      const openFileBtn = e.target.closest('.js-open-file');
+      if (openFileBtn) {
+        try {
+          await api('/api/files/open', { method: 'POST', body: { path: openFileBtn.dataset.path } });
+        } catch (err) {
+          showToast(err.message, 'error');
+        }
+        return;
+      }
+
+      const cancelTaskBtn = e.target.closest('.js-cancel-task');
+      if (cancelTaskBtn) {
+        const id = cancelTaskBtn.dataset.id;
+        if (id) {
+          cancelTaskBtn.disabled = true;
+          try {
+            await api('/api/tasks/cancel', { method: 'POST', body: { id } });
+            showToast('正在取消任务...', 'info');
+            await pollTasks(true);
+          } catch (err) {
+            cancelTaskBtn.disabled = false;
+            showToast(err.message, 'error');
+          }
         }
         return;
       }

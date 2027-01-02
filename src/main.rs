@@ -81,7 +81,7 @@ fn main() -> ExitCode {
 
     if let Some(addr) = web_addr {
         let (bind_addr, display_url) = resolve_bind_and_display_url(&addr);
-        let router = server::build_router(
+        let router = server::build_router_with_options(
             Arc::new(server::AppState {
                 mise_client,
                 uv_client,
@@ -89,6 +89,7 @@ fn main() -> ExitCode {
                 tasks: tm,
                 pick_folder: None,
             }),
+            true,
             true,
         );
 

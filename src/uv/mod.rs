@@ -3,7 +3,8 @@ pub mod types;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
+use std::sync::{OnceLock, RwLock};
+use std::time::{Duration, Instant};
 
 use regex::Regex;
 use serde::Deserialize;
@@ -21,6 +22,13 @@ const UV_ENV: &[(&str, &str)] = &[
     ("CLICOLOR", "0"),
     ("CLICOLOR_FORCE", "0"),
 ];
+
+#[derive(Debug, Clone, Default)]
+struct UvDirsCache {
+    python_dir: String,
+    tool_dir: String,
+    cache_dir: String,
+}
 
 fn prerelease_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
@@ -40,6 +48,8 @@ fn tool_header_regex() -> &'static Regex {
 /// Wraps calls to the local `uv` CLI binary.
 pub struct Client {
     binary: String,
+    dirs_cache: RwLock<Option<UvDirsCache>>,
+    cache_size_cache: RwLock<Option<(String, Instant)>>,
 }
 
 impl Default for Client {
@@ -53,6 +63,8 @@ impl Client {
     pub fn new() -> Self {
         Self {
             binary: find_uv_binary(),
+            dirs_cache: RwLock::new(None),
+            cache_size_cache: RwLock::new(None),
         }
     }
 
@@ -60,6 +72,15 @@ impl Client {
     pub fn with_binary(binary: impl Into<String>) -> Self {
         Self {
             binary: binary.into(),
+            dirs_cache: RwLock::new(None),
+            cache_size_cache: RwLock::new(None),
+        }
+    }
+
+    /// Invalidates cached `uv cache size` so the next overview recomputes disk usage.
+    pub fn invalidate_cache_size(&self) {
+        if let Ok(mut guard) = self.cache_size_cache.write() {
+            *guard = None;
         }
     }
 
@@ -79,7 +100,8 @@ impl Client {
     }
 
     /// Gathers uv version, dirs, global pin, installed Pythons, and installed tools.
-    pub async fn overview(&self) -> OverviewResponse {
+    /// Static directory paths and cache size are cached briefly unless `force_refresh` is true.
+    pub async fn overview(&self, force_refresh: bool) -> OverviewResponse {
         let mut resp = OverviewResponse {
             info: Info {
                 binary_path: self.binary.clone(),
@@ -101,31 +123,85 @@ impl Client {
         resp.info.available = true;
         resp.info.version = ver_out.trim().to_string();
 
-        let py_dir_args = vec_str(&["python", "dir"]);
-        let tool_dir_args = vec_str(&["tool", "dir"]);
-        let cache_dir_args = vec_str(&["cache", "dir"]);
-        let cache_size_args = vec_str(&[
-            "cache",
-            "size",
-            "--human",
-            "--preview-features",
-            "cache-size",
-        ]);
+        let cached_dirs = if force_refresh {
+            None
+        } else {
+            self.dirs_cache.read().ok().and_then(|g| g.clone())
+        };
+
+        let cached_size = if force_refresh {
+            None
+        } else {
+            self.cache_size_cache.read().ok().and_then(|g| {
+                g.as_ref()
+                    .filter(|(_, at)| at.elapsed() < Duration::from_secs(60))
+                    .map(|(s, _)| s.clone())
+            })
+        };
+
         let global_pin_args = vec_str(&["python", "pin", "--global"]);
 
-        let (
-            py_dir_res,
-            tool_dir_res,
-            cache_dir_res,
-            cache_size_res,
-            global_pin_res,
-            default_py_res,
-            list_res,
-        ) = tokio::join!(
-            self.run("", &py_dir_args),
-            self.run("", &tool_dir_args),
-            self.run("", &cache_dir_args),
-            self.run("", &cache_size_args),
+        let (dirs_res, cache_size_res, global_pin_res, default_py_res, list_res) = tokio::join!(
+            async {
+                if let Some(dirs) = cached_dirs {
+                    return dirs;
+                }
+                let py_dir_args = vec_str(&["python", "dir"]);
+                let tool_dir_args = vec_str(&["tool", "dir"]);
+                let cache_dir_args = vec_str(&["cache", "dir"]);
+                let (py_res, tool_res, cache_res) = tokio::join!(
+                    self.run("", &py_dir_args),
+                    self.run("", &tool_dir_args),
+                    self.run("", &cache_dir_args),
+                );
+                let dirs = UvDirsCache {
+                    python_dir: if py_res.2.is_ok() {
+                        py_res.0.trim().to_string()
+                    } else {
+                        String::new()
+                    },
+                    tool_dir: if tool_res.2.is_ok() {
+                        tool_res.0.trim().to_string()
+                    } else {
+                        String::new()
+                    },
+                    cache_dir: if cache_res.2.is_ok() {
+                        cache_res.0.trim().to_string()
+                    } else {
+                        String::new()
+                    },
+                };
+                if (!dirs.python_dir.is_empty()
+                    || !dirs.tool_dir.is_empty()
+                    || !dirs.cache_dir.is_empty())
+                    && let Ok(mut guard) = self.dirs_cache.write()
+                {
+                    *guard = Some(dirs.clone());
+                }
+                dirs
+            },
+            async {
+                if let Some(size) = cached_size {
+                    return size;
+                }
+                let cache_size_args = vec_str(&[
+                    "cache",
+                    "size",
+                    "--human",
+                    "--preview-features",
+                    "cache-size",
+                ]);
+                let (out, _, res) = self.run("", &cache_size_args).await;
+                if res.is_ok() {
+                    let s = out.trim().to_string();
+                    if let Ok(mut guard) = self.cache_size_cache.write() {
+                        *guard = Some((s.clone(), Instant::now()));
+                    }
+                    s
+                } else {
+                    String::new()
+                }
+            },
             self.run("", &global_pin_args),
             async {
                 let (v_out, _, v_err) = self
@@ -180,18 +256,10 @@ impl Client {
             }
         );
 
-        if py_dir_res.2.is_ok() {
-            resp.info.python_dir = py_dir_res.0.trim().to_string();
-        }
-        if tool_dir_res.2.is_ok() {
-            resp.info.tool_dir = tool_dir_res.0.trim().to_string();
-        }
-        if cache_dir_res.2.is_ok() {
-            resp.info.cache_dir = cache_dir_res.0.trim().to_string();
-        }
-        if cache_size_res.2.is_ok() {
-            resp.info.cache_size = cache_size_res.0.trim().to_string();
-        }
+        resp.info.python_dir = dirs_res.python_dir;
+        resp.info.tool_dir = dirs_res.tool_dir;
+        resp.info.cache_dir = dirs_res.cache_dir;
+        resp.info.cache_size = cache_size_res;
         if global_pin_res.2.is_ok() {
             resp.info.global_pin = global_pin_res.0.trim().to_string();
         }

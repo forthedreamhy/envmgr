@@ -24,11 +24,15 @@ const MISE_ENV: &[(&str, &str)] = &[
     ("MISE_YES", "1"),
 ];
 
+type RemoteVersionCache = HashMap<(String, bool), (Vec<RemoteVersion>, Instant)>;
+
 /// Wraps calls to the local `mise` CLI binary.
 pub struct Client {
     binary: String,
     registry_cache: RwLock<Option<(Vec<RegistryTool>, Instant)>>,
     doctor_cache: RwLock<Option<(DoctorInfo, Instant)>>,
+    remote_cache: RwLock<RemoteVersionCache>,
+    outdated_cache: RwLock<Option<(Vec<OutdatedTool>, Instant)>>,
 }
 
 impl Default for Client {
@@ -44,6 +48,8 @@ impl Client {
             binary: find_mise_binary(),
             registry_cache: RwLock::new(None),
             doctor_cache: RwLock::new(None),
+            remote_cache: RwLock::new(HashMap::new()),
+            outdated_cache: RwLock::new(None),
         }
     }
 
@@ -53,6 +59,15 @@ impl Client {
             binary: binary.into(),
             registry_cache: RwLock::new(None),
             doctor_cache: RwLock::new(None),
+            remote_cache: RwLock::new(HashMap::new()),
+            outdated_cache: RwLock::new(None),
+        }
+    }
+
+    /// Clears mutation-sensitive caches so subsequent queries reflect fresh local state.
+    pub fn invalidate_caches(&self) {
+        if let Ok(mut guard) = self.outdated_cache.write() {
+            *guard = None;
         }
     }
 
@@ -249,28 +264,47 @@ impl Client {
     }
 
     /// Returns installable versions for a tool, newest first, annotated with local state.
+    /// Remote release lists are cached for 3 minutes unless `force_refresh` is true.
     pub async fn remote_versions(
         &self,
         tool: &str,
         include_prerelease: bool,
         folder_dir: &str,
+        force_refresh: bool,
     ) -> Result<Vec<RemoteVersion>, String> {
         validate_arg("工具名", tool)?;
         let tool = tool.trim();
+        let cache_key = (tool.to_lowercase(), include_prerelease);
 
-        let mut args = vec_str(&["ls-remote", "--json"]);
-        if include_prerelease {
-            args.push("--prerelease".to_string());
-        }
-        args.push(tool.to_string());
+        let mut versions = if !force_refresh
+            && let Some(cached) = self.remote_cache.read().ok().and_then(|g| {
+                g.get(&cache_key)
+                    .filter(|(_, at)| at.elapsed() < Duration::from_secs(180))
+                    .map(|(v, _)| v.clone())
+            }) {
+            cached
+        } else {
+            let mut args = vec_str(&["ls-remote", "--json"]);
+            if include_prerelease {
+                args.push("--prerelease".to_string());
+            }
+            args.push(tool.to_string());
 
-        let (out, stderr, err) = self.run("", &args).await;
-        if err.is_err() {
-            let msg = first_non_empty(&[stderr.trim(), out.trim()]);
-            return Err(format!("获取 {tool} 远程版本失败: {msg}"));
-        }
+            let (out, stderr, err) = self.run("", &args).await;
+            if err.is_err() {
+                let msg = first_non_empty(&[stderr.trim(), out.trim()]);
+                return Err(format!("获取 {tool} 远程版本失败: {msg}"));
+            }
 
-        let mut versions = parse_remote_versions(&out)?;
+            let parsed = parse_remote_versions(&out)?;
+            if let Ok(mut guard) = self.remote_cache.write() {
+                if guard.len() >= 64 {
+                    guard.retain(|_, (_, at)| at.elapsed() < Duration::from_secs(180));
+                }
+                guard.insert(cache_key, (parsed.clone(), Instant::now()));
+            }
+            parsed
+        };
 
         let global_cfg_dir = self
             .doctor(false)
@@ -330,6 +364,44 @@ impl Client {
         }
 
         Ok(versions)
+    }
+
+    /// Queries outdated global tools using `mise outdated --global --bump --json` (cached for 2 minutes).
+    pub async fn outdated(&self, force_refresh: bool) -> Result<Vec<OutdatedTool>, String> {
+        if !force_refresh
+            && let Some(cached) = self.outdated_cache.read().ok().and_then(|g| {
+                g.as_ref()
+                    .filter(|(_, at)| at.elapsed() < Duration::from_secs(120))
+                    .map(|(v, _)| v.clone())
+            })
+        {
+            return Ok(cached);
+        }
+
+        let (out, stderr, err) = self
+            .run("", &vec_str(&["outdated", "--global", "--bump", "--json"]))
+            .await;
+
+        let raw = if err.is_ok() {
+            out
+        } else {
+            // Fallback for older mise versions without `--global` on `outdated`.
+            let (fb_out, fb_err, fb_res) = self
+                .run("", &vec_str(&["outdated", "--bump", "--json"]))
+                .await;
+            if fb_res.is_ok() {
+                fb_out
+            } else {
+                let msg = first_non_empty(&[fb_err.trim(), stderr.trim()]);
+                return Err(format!("检查可升级版本失败: {msg}"));
+            }
+        };
+
+        let items = parse_outdated_json(&raw)?;
+        if let Ok(mut guard) = self.outdated_cache.write() {
+            *guard = Some((items.clone(), Instant::now()));
+        }
+        Ok(items)
     }
 
     /// Inspects mise configs and active versions for a chosen directory.
@@ -735,6 +807,50 @@ fn vec_str(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| (*s).to_string()).collect()
 }
 
+/// Parses `mise outdated --json` output into a sorted list of outdated tools.
+pub fn parse_outdated_json(raw: &str) -> Result<Vec<OutdatedTool>, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed == "{}" || trimmed == "[]" {
+        return Ok(Vec::new());
+    }
+
+    #[derive(Deserialize)]
+    struct RawOutdated {
+        #[serde(default, deserialize_with = "deserialize_null_default")]
+        name: String,
+        #[serde(default, deserialize_with = "deserialize_null_default")]
+        requested: String,
+        #[serde(default, deserialize_with = "deserialize_null_default")]
+        current: String,
+        #[serde(default, deserialize_with = "deserialize_null_default")]
+        latest: String,
+        #[serde(default, deserialize_with = "deserialize_null_default")]
+        bump: String,
+    }
+
+    let map: HashMap<String, RawOutdated> =
+        serde_json::from_str(trimmed).map_err(|e| format!("解析 outdated JSON 失败: {e}"))?;
+
+    let mut out: Vec<OutdatedTool> = map
+        .into_iter()
+        .filter_map(|(key, item)| {
+            let tool = if item.name.is_empty() { key } else { item.name };
+            if tool.is_empty() || item.latest.is_empty() || item.latest == item.current {
+                return None;
+            }
+            Some(OutdatedTool {
+                tool,
+                requested: item.requested,
+                current: item.current,
+                latest: item.latest,
+                bump: item.bump,
+            })
+        })
+        .collect();
+    out.sort_by_key(|a| a.tool.to_lowercase());
+    Ok(out)
+}
+
 /// Re-exports for convenience in callers/tests.
 pub fn strip_mise_ansi(s: &str) -> String {
     strip_ansi(s)
@@ -744,6 +860,33 @@ pub fn strip_mise_ansi(s: &str) -> String {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    #[test]
+    fn test_parse_outdated_json() {
+        let raw = r#"{
+            "node": {
+                "name": "node",
+                "requested": "20",
+                "current": "20.18.0",
+                "latest": "22.14.0",
+                "bump": "22"
+            },
+            "go": {
+                "name": "go",
+                "requested": "1.26",
+                "current": "1.26.10",
+                "latest": "1.26.10",
+                "bump": null
+            }
+        }"#;
+        let items = parse_outdated_json(raw).unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].tool, "node");
+        assert_eq!(items[0].current, "20.18.0");
+        assert_eq!(items[0].latest, "22.14.0");
+        assert_eq!(items[0].bump, "22");
+        assert!(parse_outdated_json("{}").unwrap().is_empty());
+    }
 
     #[test]
     fn test_parse_ls_json() {

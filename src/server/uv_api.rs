@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 use crate::server::{AppState, decode_json, write_error, write_json};
+use crate::tasks::TaskEngine;
 use crate::util::{base_name_str, clean_path_string, format_cmd, validate_arg};
 
 pub fn uv_routes() -> Router<Arc<AppState>> {
@@ -32,8 +33,12 @@ pub fn uv_routes() -> Router<Arc<AppState>> {
         .route("/api/uv/clean-downloads", post(handle_uv_clean_downloads))
 }
 
-async fn handle_uv_overview(State(state): State<Arc<AppState>>) -> Response {
-    match tokio::time::timeout(Duration::from_secs(30), state.uv_client.overview()).await {
+async fn handle_uv_overview(
+    State(state): State<Arc<AppState>>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let refresh = matches!(q.get("refresh").map(String::as_str), Some("1" | "true"));
+    match tokio::time::timeout(Duration::from_secs(30), state.uv_client.overview(refresh)).await {
         Ok(resp) => write_json(StatusCode::OK, &resp),
         Err(_) => write_error(StatusCode::GATEWAY_TIMEOUT, "获取 uv 概览超时"),
     }
@@ -120,12 +125,15 @@ async fn handle_uv_python_install(State(state): State<Arc<AppState>>, body: Byte
     let is_default = req.default;
     let pin_dir_for_task = pin_dir.clone();
 
-    let task = state
-        .tasks
-        .start(title, cmd_text, pin_dir, move |emit| async move {
-            uv_client
-                .run_streaming("", Some(emit.clone()), &args)
-                .await?;
+    let task = state.tasks.start_with_engine(
+        TaskEngine::Uv,
+        title,
+        cmd_text,
+        pin_dir,
+        move |emit| async move {
+            let res = uv_client.run_streaming("", Some(emit.clone()), &args).await;
+            uv_client.invalidate_cache_size();
+            res?;
             if is_default {
                 emit(format!("$ uv python pin --global {ver}"));
                 let pin_args = vec![
@@ -149,7 +157,8 @@ async fn handle_uv_python_install(State(state): State<Arc<AppState>>, body: Byte
                 }
             }
             Ok(())
-        });
+        },
+    );
 
     write_json(StatusCode::ACCEPTED, &task)
 }
@@ -172,11 +181,16 @@ async fn handle_uv_python_uninstall(State(state): State<Arc<AppState>>, body: By
     let args = vec!["python".to_string(), "uninstall".to_string(), ver.clone()];
     let cmd_text = format_cmd("uv", &args);
     let uv_client = Arc::clone(&state.uv_client);
-    let task = state.tasks.start(
+    let task = state.tasks.start_with_engine(
+        TaskEngine::Uv,
         format!("uv 卸载 Python {ver}"),
         cmd_text,
         String::new(),
-        move |emit| async move { uv_client.run_streaming("", Some(emit), &args).await },
+        move |emit| async move {
+            let res = uv_client.run_streaming("", Some(emit), &args).await;
+            uv_client.invalidate_cache_size();
+            res
+        },
     );
 
     write_json(StatusCode::ACCEPTED, &task)
@@ -248,13 +262,17 @@ async fn handle_uv_python_pin(State(state): State<Arc<AppState>>, body: Bytes) -
     let cmd_text = format_cmd("uv", &args);
     let uv_client = Arc::clone(&state.uv_client);
     let dir_for_task = dir.clone();
-    let task = state
-        .tasks
-        .start(title, cmd_text, dir, move |emit| async move {
+    let task = state.tasks.start_with_engine(
+        TaskEngine::Uv,
+        title,
+        cmd_text,
+        dir,
+        move |emit| async move {
             uv_client
                 .run_streaming(&dir_for_task, Some(emit), &args)
                 .await
-        });
+        },
+    );
 
     write_json(StatusCode::ACCEPTED, &task)
 }
@@ -291,13 +309,17 @@ async fn handle_uv_venv(State(state): State<Arc<AppState>>, body: Bytes) -> Resp
     let cmd_text = format_cmd("uv", &args);
     let uv_client = Arc::clone(&state.uv_client);
     let dir_for_task = clean_dir.clone();
-    let task = state
-        .tasks
-        .start(title, cmd_text, clean_dir, move |emit| async move {
+    let task = state.tasks.start_with_engine(
+        TaskEngine::Uv,
+        title,
+        cmd_text,
+        clean_dir,
+        move |emit| async move {
             uv_client
                 .run_streaming(&dir_for_task, Some(emit), &args)
                 .await
-        });
+        },
+    );
 
     write_json(StatusCode::ACCEPTED, &task)
 }
@@ -332,11 +354,16 @@ async fn handle_uv_tool_install(State(state): State<Arc<AppState>>, body: Bytes)
 
     let cmd_text = format_cmd("uv", &args);
     let uv_client = Arc::clone(&state.uv_client);
-    let task = state.tasks.start(
+    let task = state.tasks.start_with_engine(
+        TaskEngine::Uv,
         format!("uv 安装全局工具：{name}"),
         cmd_text,
         String::new(),
-        move |emit| async move { uv_client.run_streaming("", Some(emit), &args).await },
+        move |emit| async move {
+            let res = uv_client.run_streaming("", Some(emit), &args).await;
+            uv_client.invalidate_cache_size();
+            res
+        },
     );
 
     write_json(StatusCode::ACCEPTED, &task)
@@ -377,11 +404,17 @@ async fn handle_uv_tool_upgrade(State(state): State<Arc<AppState>>, body: Bytes)
 
     let cmd_text = format_cmd("uv", &args);
     let uv_client = Arc::clone(&state.uv_client);
-    let task = state
-        .tasks
-        .start(title, cmd_text, String::new(), move |emit| async move {
-            uv_client.run_streaming("", Some(emit), &args).await
-        });
+    let task = state.tasks.start_with_engine(
+        TaskEngine::Uv,
+        title,
+        cmd_text,
+        String::new(),
+        move |emit| async move {
+            let res = uv_client.run_streaming("", Some(emit), &args).await;
+            uv_client.invalidate_cache_size();
+            res
+        },
+    );
 
     write_json(StatusCode::ACCEPTED, &task)
 }
@@ -404,11 +437,16 @@ async fn handle_uv_tool_uninstall(State(state): State<Arc<AppState>>, body: Byte
     let args = vec!["tool".to_string(), "uninstall".to_string(), name.clone()];
     let cmd_text = format_cmd("uv", &args);
     let uv_client = Arc::clone(&state.uv_client);
-    let task = state.tasks.start(
+    let task = state.tasks.start_with_engine(
+        TaskEngine::Uv,
         format!("uv 卸载全局工具：{name}"),
         cmd_text,
         String::new(),
-        move |emit| async move { uv_client.run_streaming("", Some(emit), &args).await },
+        move |emit| async move {
+            let res = uv_client.run_streaming("", Some(emit), &args).await;
+            uv_client.invalidate_cache_size();
+            res
+        },
     );
 
     write_json(StatusCode::ACCEPTED, &task)
@@ -418,11 +456,16 @@ async fn handle_uv_cache_prune(State(state): State<Arc<AppState>>) -> Response {
     let args = vec!["cache".to_string(), "prune".to_string()];
     let cmd_text = format_cmd("uv", &args);
     let uv_client = Arc::clone(&state.uv_client);
-    let task = state.tasks.start(
+    let task = state.tasks.start_with_engine(
+        TaskEngine::Uv,
         "uv 清理悬空缓存".to_string(),
         cmd_text,
         String::new(),
-        move |emit| async move { uv_client.run_streaming("", Some(emit), &args).await },
+        move |emit| async move {
+            let res = uv_client.run_streaming("", Some(emit), &args).await;
+            uv_client.invalidate_cache_size();
+            res
+        },
     );
 
     write_json(StatusCode::ACCEPTED, &task)
@@ -448,11 +491,16 @@ async fn handle_uv_cache_clean(State(state): State<Arc<AppState>>, body: Bytes) 
     let args = vec!["cache".to_string(), "clean".to_string()];
     let cmd_text = format_cmd("uv", &args);
     let uv_client = Arc::clone(&state.uv_client);
-    let task = state.tasks.start(
+    let task = state.tasks.start_with_engine(
+        TaskEngine::Uv,
         "uv 清空全部缓存".to_string(),
         cmd_text,
         String::new(),
-        move |emit| async move { uv_client.run_streaming("", Some(emit), &args).await },
+        move |emit| async move {
+            let res = uv_client.run_streaming("", Some(emit), &args).await;
+            uv_client.invalidate_cache_size();
+            res
+        },
     );
 
     write_json(StatusCode::ACCEPTED, &task)
@@ -460,11 +508,16 @@ async fn handle_uv_cache_clean(State(state): State<Arc<AppState>>, body: Bytes) 
 
 async fn handle_uv_clean_downloads(State(state): State<Arc<AppState>>) -> Response {
     let uv_client = Arc::clone(&state.uv_client);
-    let task = state.tasks.start(
+    let task = state.tasks.start_with_engine(
+        TaskEngine::Uv,
         "清理 uv 安装包与残留".to_string(),
         "uv cache clean + 清理 .temp 安装残留".to_string(),
         String::new(),
-        move |emit| async move { uv_client.clean_downloads(Some(emit)).await },
+        move |emit| async move {
+            let res = uv_client.clean_downloads(Some(emit)).await;
+            uv_client.invalidate_cache_size();
+            res
+        },
     );
 
     write_json(StatusCode::ACCEPTED, &task)
