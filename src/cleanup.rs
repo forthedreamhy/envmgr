@@ -125,7 +125,7 @@ fn scan_temp_entries(cur: &Path, depth: usize, max_depth: usize, stats: &mut Cle
     }
 }
 
-pub fn is_temp_leftover_name(name: &str) -> bool {
+fn is_temp_leftover_name(name: &str) -> bool {
     let low = name.trim().to_ascii_lowercase();
     if low.is_empty() {
         return false;
@@ -185,7 +185,7 @@ pub fn measure_path_bytes(root: &Path) -> u64 {
     total
 }
 
-/// Formats a byte count into a human-readable string matching the Go version (`0 B`, `12.3 MB`, etc.).
+/// Formats a byte count into a human-readable string (`0 B`, `12.3 MB`, etc.).
 pub fn format_bytes(n: u64) -> String {
     if n == 0 {
         return "0 B".to_string();

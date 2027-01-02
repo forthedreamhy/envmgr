@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use crate::util::{base_name_str, clean_path, clean_path_string, strip_windows_verbatim_prefix};
 
 const MAX_RECENT_FOLDERS: usize = 20;
-pub const CONFIG_FILE_NAME: &str = "envmgr-config.json";
+const CONFIG_FILE_NAME: &str = "envmgr-config.json";
 static TMP_SAVE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Persisted desktop window dimensions and maximized state.
@@ -61,7 +61,7 @@ impl Store {
     }
 
     /// Opens (or initializes on first run) `envmgr-config.json` inside `dir`.
-    pub fn new_in_dir(dir: &str) -> Self {
+    fn new_in_dir(dir: &str) -> Self {
         let mut clean_dir = clean_path(dir);
         if clean_dir.as_os_str().is_empty() || clean_dir == Path::new(".") {
             clean_dir = PathBuf::from(".");

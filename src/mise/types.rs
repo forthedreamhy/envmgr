@@ -40,15 +40,6 @@ pub struct ToolSource {
     pub path: String,
 }
 
-/// Optionally holds latest version metadata when queried.
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct OutdatedInfo {
-    #[serde(default, deserialize_with = "deserialize_null_default")]
-    pub current: String,
-    #[serde(default, deserialize_with = "deserialize_null_default")]
-    pub latest: String,
-}
-
 /// Represents a single tool version entry returned by `mise ls --json`.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ToolVersion {
@@ -70,8 +61,6 @@ pub struct ToolVersion {
     pub is_global: bool,
     #[serde(default, deserialize_with = "deserialize_null_default")]
     pub is_prunable: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub outdated: Option<OutdatedInfo>,
 }
 
 /// Represents an entry returned by `mise config --json`.

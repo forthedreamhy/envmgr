@@ -12,7 +12,7 @@ use serde::Deserialize;
 use crate::cleanup::{clean_dir_contents, clean_temp_entries, format_bytes, measure_path_bytes};
 use crate::util::{
     EmitFn, clean_path, clean_path_string, first_non_empty, is_under_dir, run_command_capture,
-    run_command_streaming, same_path, strip_ansi, user_home_dir, validate_arg,
+    run_command_streaming, same_path, user_home_dir, validate_arg,
 };
 
 pub use types::*;
@@ -71,13 +71,8 @@ impl Client {
         }
     }
 
-    /// Returns the resolved path or command name of mise.
-    pub fn binary(&self) -> &str {
-        &self.binary
-    }
-
     /// Executes a mise subcommand and returns `(stdout, stderr, status_result)`.
-    pub async fn run(&self, dir: &str, args: &[String]) -> (String, String, Result<(), String>) {
+    async fn run(&self, dir: &str, args: &[String]) -> (String, String, Result<(), String>) {
         run_command_capture(&self.binary, dir, MISE_ENV, args).await
     }
 
@@ -92,7 +87,7 @@ impl Client {
     }
 
     /// Returns mise version, directories, and global config info.
-    pub async fn doctor(&self, force_refresh: bool) -> Result<DoctorInfo, String> {
+    async fn doctor(&self, force_refresh: bool) -> Result<DoctorInfo, String> {
         if !force_refresh {
             let guard = self.doctor_cache.read().expect("doctor read lock");
             if let Some((ref cached, at)) = *guard
@@ -656,7 +651,7 @@ fn find_mise_binary() -> String {
 }
 
 /// Parses the JSON map returned by `mise ls --json`.
-pub fn parse_ls_json(raw: &str, global_config_dir: &str) -> Result<Vec<ToolVersion>, String> {
+fn parse_ls_json(raw: &str, global_config_dir: &str) -> Result<Vec<ToolVersion>, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed == "{}" {
         return Ok(Vec::new());
@@ -691,7 +686,7 @@ fn sort_tool_versions(items: &mut [ToolVersion]) {
 }
 
 /// Parses `mise ls-remote --json` output (or plain line fallback) and reverses to newest-first.
-pub fn parse_remote_versions(raw: &str) -> Result<Vec<RemoteVersion>, String> {
+fn parse_remote_versions(raw: &str) -> Result<Vec<RemoteVersion>, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
         return Ok(Vec::new());
@@ -750,7 +745,7 @@ pub fn resolve_folder_target_path(dir: &str, target_file: &str) -> String {
 }
 
 /// Checks whether mise rejected a directory due to untrusted config.
-pub fn is_untrusted_error(msg: &str) -> bool {
+fn is_untrusted_error(msg: &str) -> bool {
     let lower = msg.to_lowercase();
     lower.contains("untrusted") || lower.contains("mise trust")
 }
@@ -760,7 +755,7 @@ fn tool_ver_key(tool: &str, version: &str) -> String {
 }
 
 /// Sorts semantic-like version strings in descending order.
-pub fn compare_version_desc(a: &str, b: &str) -> Ordering {
+fn compare_version_desc(a: &str, b: &str) -> Ordering {
     let pa = split_version_tokens(a);
     let pb = split_version_tokens(b);
     let n = pa.len().min(pb.len());
@@ -808,7 +803,7 @@ fn vec_str(items: &[&str]) -> Vec<String> {
 }
 
 /// Parses `mise outdated --json` output into a sorted list of outdated tools.
-pub fn parse_outdated_json(raw: &str) -> Result<Vec<OutdatedTool>, String> {
+fn parse_outdated_json(raw: &str) -> Result<Vec<OutdatedTool>, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed == "{}" || trimmed == "[]" {
         return Ok(Vec::new());
@@ -830,7 +825,6 @@ pub fn parse_outdated_json(raw: &str) -> Result<Vec<OutdatedTool>, String> {
 
     let map: HashMap<String, RawOutdated> =
         serde_json::from_str(trimmed).map_err(|e| format!("解析 outdated JSON 失败: {e}"))?;
-
     let mut out: Vec<OutdatedTool> = map
         .into_iter()
         .filter_map(|(key, item)| {
@@ -851,14 +845,10 @@ pub fn parse_outdated_json(raw: &str) -> Result<Vec<OutdatedTool>, String> {
     Ok(out)
 }
 
-/// Re-exports for convenience in callers/tests.
-pub fn strip_mise_ansi(s: &str) -> String {
-    strip_ansi(s)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::util::strip_ansi;
     use tempfile::TempDir;
 
     #[test]
@@ -976,7 +966,7 @@ mod tests {
         assert!(validate_arg("工具", "--global").is_err());
         assert!(validate_arg("工具", "aqua:jqlang/jq").is_ok());
         assert_eq!(
-            strip_mise_ansi("\x1b[32mnode@22.0.0\x1b[0m installed"),
+            strip_ansi("\x1b[32mnode@22.0.0\x1b[0m installed"),
             "node@22.0.0 installed"
         );
     }

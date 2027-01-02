@@ -85,7 +85,7 @@ impl Client {
     }
 
     /// Executes a uv subcommand and returns `(stdout, stderr, status_result)`.
-    pub async fn run(&self, dir: &str, args: &[String]) -> (String, String, Result<(), String>) {
+    async fn run(&self, dir: &str, args: &[String]) -> (String, String, Result<(), String>) {
         run_command_capture(&self.binary, dir, UV_ENV, args).await
     }
 
@@ -514,7 +514,7 @@ fn find_uv_binary() -> String {
 }
 
 /// Parses the JSON array from `uv python list --output-format json`.
-pub fn parse_python_list_json(raw: &str) -> Result<Vec<PythonEntry>, String> {
+fn parse_python_list_json(raw: &str) -> Result<Vec<PythonEntry>, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed == "[]" {
         return Ok(Vec::new());
@@ -632,7 +632,7 @@ fn is_shim_path(p: &str) -> bool {
 }
 
 /// Parses the output of `uv tool list --show-python`.
-pub fn parse_tool_list(raw: &str) -> Vec<ToolEntry> {
+fn parse_tool_list(raw: &str) -> Vec<ToolEntry> {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("No tools installed") {
         return Vec::new();
@@ -681,7 +681,7 @@ fn read_local_python_pin(dir: &str) -> String {
         .unwrap_or_default()
 }
 
-pub fn matches_pin(entry: &PythonEntry, pin: &str) -> bool {
+fn matches_pin(entry: &PythonEntry, pin: &str) -> bool {
     let p = pin.trim();
     if p.is_empty() {
         return false;

@@ -111,8 +111,6 @@ cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 ```
 
-*(原 Go + Wails 实现保留在 `backup/go` 分支。)*
-
 ---
 
 ## English
@@ -208,5 +206,3 @@ cargo build --release --locked
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
 ```
-
-*(The legacy Go + Wails implementation is preserved on the `backup/go` branch.)*

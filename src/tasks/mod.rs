@@ -90,15 +90,6 @@ impl Manager {
         self.revision.fetch_add(1, Ordering::Release);
     }
 
-    /// Launches a general asynchronous task without engine serialization.
-    pub fn start<F, Fut>(&self, title: String, command: String, dir: String, runner: F) -> Task
-    where
-        F: FnOnce(EmitFn) -> Fut + Send + 'static,
-        Fut: Future<Output = Result<(), String>> + Send + 'static,
-    {
-        self.start_with_engine(TaskEngine::General, title, command, dir, runner)
-    }
-
     /// Launches an asynchronous task scoped to `engine`.
     /// Tasks targeting the same engine (`Mise` or `Uv`) execute serially to avoid lock/download conflicts.
     pub fn start_with_engine<F, Fut>(
@@ -269,7 +260,7 @@ impl Manager {
     }
 
     /// Returns a single task by ID.
-    pub fn get(&self, id: &str) -> Option<Task> {
+    pub(crate) fn get(&self, id: &str) -> Option<Task> {
         let list = self.tasks.read().expect("tasks read lock");
         for t in list.iter() {
             let guard = t.read().expect("task read lock");
@@ -316,7 +307,8 @@ mod tests {
         let m = Manager::new();
         let rev0 = m.revision();
 
-        let ok_task = m.start(
+        let ok_task = m.start_with_engine(
+            TaskEngine::General,
             "安装 node@22".to_string(),
             "mise install node@22".to_string(),
             String::new(),
@@ -326,7 +318,8 @@ mod tests {
             },
         );
 
-        let fail_task = m.start(
+        let fail_task = m.start_with_engine(
+            TaskEngine::General,
             "失败任务".to_string(),
             "mise install bad@0".to_string(),
             String::new(),

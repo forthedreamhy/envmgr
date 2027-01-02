@@ -66,7 +66,7 @@ pub fn strip_windows_verbatim_prefix(p: &str) -> String {
     p.to_string()
 }
 
-/// Lexically cleans a path string, approximating Go's `filepath.Clean`.
+/// Lexically normalizes a path string, resolving `.` and `..` segments and stripping Windows verbatim prefixes.
 pub fn clean_path(raw: &str) -> PathBuf {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -138,7 +138,7 @@ fn looks_like_windows_path(p: &str) -> bool {
 }
 
 /// Normalizes a path string for cross-platform directory/path comparison.
-pub fn normalize_path_for_compare(p: &str) -> String {
+fn normalize_path_for_compare(p: &str) -> String {
     let trimmed = p.trim();
     if trimmed.is_empty() {
         return String::new();
@@ -253,24 +253,13 @@ pub fn format_cmd(program: &str, args: &[String]) -> String {
 
 /// Configures a `tokio::process::Command` to hide console windows on Windows.
 #[cfg(windows)]
-pub fn configure_tokio_command(cmd: &mut TokioCommand) {
+fn configure_tokio_command(cmd: &mut TokioCommand) {
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     cmd.creation_flags(CREATE_NO_WINDOW);
 }
 
 #[cfg(not(windows))]
-pub fn configure_tokio_command(_cmd: &mut TokioCommand) {}
-
-/// Configures a `std::process::Command` to hide console windows on Windows.
-#[cfg(windows)]
-pub fn configure_std_command(cmd: &mut std::process::Command) {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-    cmd.creation_flags(CREATE_NO_WINDOW);
-}
-
-#[cfg(not(windows))]
-pub fn configure_std_command(_cmd: &mut std::process::Command) {}
+fn configure_tokio_command(_cmd: &mut TokioCommand) {}
 
 /// Executes a command and returns `(stdout, stderr, status_result)` with ANSI sequences stripped.
 pub async fn run_command_capture(

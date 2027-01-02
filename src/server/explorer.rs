@@ -22,7 +22,7 @@ pub fn open_in_file_manager(dir: &str) -> Result<(), String> {
 }
 
 /// Validates that `path` points to a recognized config filename (never arbitrary executables).
-pub fn is_allowed_config_file(path: &Path) -> bool {
+fn is_allowed_config_file(path: &Path) -> bool {
     let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
         return false;
     };
